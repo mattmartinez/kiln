@@ -402,6 +402,24 @@
   <section class="stage-panel" id="stage-body"></section>
 </main>
 
+<!-- Universal Action Confirmation Modal (every executable button goes through this!) -->
+<div class="modal-backdrop" id="confirm-modal" onclick="if(event.target===this) closeConfirm();">
+  <div class="modal" style="width:min(520px,94vw);">
+    <div class="modal-hd">
+      <strong id="cm-title" style="font-size:15.5px;">Confirm Action</strong>
+      <button class="btn secondary sm" onclick="closeConfirm()">Cancel</button>
+    </div>
+    <div class="modal-bd">
+      <p id="cm-desc" style="margin:0 0 12px;color:var(--text);font-size:13.5px;line-height:1.55;"></p>
+      <div id="cm-cost" style="padding:10px 12px;border-radius:8px;background:var(--card);border:1px solid var(--border);font-size:12.5px;color:var(--muted);margin-bottom:16px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button class="btn secondary" onclick="closeConfirm()">Cancel</button>
+        <button id="cm-ok" class="btn" onclick="runConfirmed()">Yes, Proceed</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- How It Works (A-Z Guide & Legend Modal) -->
 <div class="modal-backdrop" id="guide-modal" onclick="if(event.target===this) closeGuide();">
   <div class="modal">
@@ -521,6 +539,141 @@ function selectStep(id) {
   renderAll();
 }
 
+let PENDING_ACTION = null;
+
+function openConfirm({ title, desc, cost, danger=false, confirmLabel='Yes, Proceed', run }) {
+  PENDING_ACTION = run;
+  document.getElementById('cm-title').textContent = title;
+  document.getElementById('cm-desc').textContent = desc;
+  const costEl = document.getElementById('cm-cost');
+  costEl.innerHTML = cost;
+  costEl.style.borderColor = danger ? 'rgba(248,113,113,0.45)' : 'var(--ember-border)';
+  const okBtn = document.getElementById('cm-ok');
+  okBtn.textContent = confirmLabel;
+  okBtn.className = danger ? 'btn danger' : 'btn';
+  document.getElementById('confirm-modal').classList.add('open');
+}
+function closeConfirm() {
+  PENDING_ACTION = null;
+  document.getElementById('confirm-modal').classList.remove('open');
+}
+async function runConfirmed() {
+  const fn = PENDING_ACTION;
+  closeConfirm();
+  if (fn) await fn();
+}
+
+function confirmExport() {
+  const n = STATE ? STATE.collect.passed_runs : 0;
+  openConfirm({
+    title: `Pack ${n} Saved Lessons for Qwen4?`,
+    desc: `This will read all ${n} verified 2/2 Kimi wins so far and rebuild sft_kimi_polyglot.jsonl in Qwen4's exact chat & tool format (with strict 0/7 swe26 leak verification). It does NOT interrupt or affect any currently running Kimi sandboxes.`,
+    cost: `<strong>Cost:</strong> $0 (local disk & CPU only, takes ~3 seconds). Safe to run anytime.`,
+    confirmLabel: 'Yes, Pack Dataset',
+    run: () => apiPost('/api/export/run'),
+  });
+}
+
+function confirmHarvestStart() {
+  const per = +document.getElementById('h-per').value;
+  const lines = +document.getElementById('h-lines').value;
+  const wrk = +document.getElementById('h-wrk').value;
+  const since = document.getElementById('h-since').value;
+  openConfirm({
+    title: 'Start Bug Harvest ($0 Local)?',
+    desc: `This will scan GitHub for merged PRs since ${since} (min ${lines} lines, up to ${per}/repo) and verify each candidate offline using ${wrk} local workers.`,
+    cost: `<strong>Cost:</strong> $0 (uses local CPU & SSD scratch only; no API or Colab credits).`,
+    confirmLabel: 'Yes, Start Harvest',
+    run: () => apiPost('/api/harvest/start', { per_repo: per, min_lines: lines, workers: wrk, since }),
+  });
+}
+
+function confirmHarvestStop() {
+  openConfirm({
+    title: 'Stop Running Harvest?',
+    desc: 'This will stop any harvest job launched from KILN. All bugs already verified remain safely saved in train_manifest.json.',
+    cost: '<strong>Effect:</strong> Stops background harvest process.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Harvest',
+    run: () => apiPost('/api/harvest/stop'),
+  });
+}
+
+function confirmCollectStart() {
+  const model = document.getElementById('c-model').value;
+  const run = document.getElementById('c-run').value;
+  const wrk = +document.getElementById('c-wrk').value;
+  const usd = +document.getElementById('c-usd').value;
+  openConfirm({
+    title: `Start Teacher Collection Batch (${model})?`,
+    desc: `This will launch ${wrk} parallel air-gapped sandboxes running ${model} on unattempted bugs in your pool (batch "${run}"). Already-attempted PRs are skipped automatically.`,
+    cost: `<strong>Billing:</strong> Uses Silk Compute API credits up to a hard cap of <strong>$${usd.toFixed(2)}</strong>.`,
+    confirmLabel: `Yes, Spend up to $${usd.toFixed(2)}`,
+    run: () => apiPost('/api/collect/start', { model, run, workers: wrk, max_total_usd: usd }),
+  });
+}
+
+function confirmCollectStop() {
+  openConfirm({
+    title: 'Stop Collection Batch?',
+    desc: 'This will terminate any collection batch started from KILN. Any bugs already finished stay logged and saved.',
+    cost: '<strong>Effect:</strong> Stops active API calls for the UI-launched batch.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Batch',
+    run: () => apiPost('/api/collect/stop'),
+  });
+}
+
+function confirmColabRequest() {
+  const acc = document.getElementById('g-acc').value;
+  const ret = +document.getElementById('g-ret').value;
+  const rate = acc === 'G4' ? '~11.2 CU/hr (96 GB RTX PRO 6000)' : acc === 'H100' ? '~11.8 CU/hr (80 GB H100)' : '~5.4–11.8 CU/hr (80 GB A100)';
+  openConfirm({
+    title: `Request Google Colab ${acc} GPU?`,
+    desc: `This will race/request a Google Colab ${acc} runtime on your authenticated Colab account (up to ${ret} retry attempts).`,
+    cost: `<strong>Billing:</strong> Starts Google Colab Compute Unit billing at <strong>${rate}</strong> as soon as the VM is assigned.`,
+    confirmLabel: `Yes, Request ${acc} GPU`,
+    run: () => apiPost('/api/colab/request', { accelerator: acc, retries: ret, confirm_billing: true }),
+  });
+}
+
+function confirmColabTerminate() {
+  openConfirm({
+    title: 'Terminate All Active Google Colab VMs?',
+    desc: 'This will immediately shut down every active Colab VM on your account to stop Compute Unit billing. Any unsaved remote files not yet downloaded will be lost.',
+    cost: '<strong>Effect:</strong> Stops all Colab CU billing immediately.',
+    danger: true,
+    confirmLabel: 'Yes, Terminate All VMs',
+    run: () => apiPost('/api/colab/terminate', {}),
+  });
+}
+
+function confirmTrainStart() {
+  const ep = +document.getElementById('t-ep').value;
+  const lr = document.getElementById('t-lr').value;
+  const ga = +document.getElementById('t-ga').value;
+  const seq = +document.getElementById('t-seq').value;
+  const n = STATE ? STATE.curate.exported_count : 0;
+  openConfirm({
+    title: `Start BF16 LoRA Training on Colab G4?`,
+    desc: `This will upload your ${n} packed lessons to the active Colab GPU, load Qwen/Qwen4-35B-A3B BF16 (with 41 GB PLE in CPU RAM), train for ${ep} epochs (LR ${lr}, grad accum ${ga}, max seq ${seq.toLocaleString()}), download the finished LoRA adapter locally, and auto-stop the VM.`,
+    cost: `<strong>Billing:</strong> Runs on your active Google Colab GPU (~11.2 CU/hr for G4; typically ~1.5–3 hrs = ~17–34 CU).`,
+    confirmLabel: 'Yes, Start G4 Training',
+    run: () => apiPost('/api/train/start', { epochs: ep, lr, grad_accum: ga, max_seq_len: seq, confirm_billing: true }),
+  });
+}
+
+function confirmTrainStop() {
+  openConfirm({
+    title: 'Stop G4 Training Job?',
+    desc: 'This will stop the local training controller process. Check the Colab GPU Control card afterward to confirm the remote VM is also terminated so CU billing stops.',
+    cost: '<strong>Effect:</strong> Cancels the active training run.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Training',
+    run: () => apiPost('/api/train/stop'),
+  });
+}
+
 function openGuide() {
   document.getElementById('guide-modal').classList.add('open');
 }
@@ -636,7 +789,7 @@ function renderHero() {
       : 'Start Step 2 to have Kimi K3.1 Pro solve fresh bugs and record verified thinking traces.';
     actionHtml = readyLessons >= 15
       ? `<button class="btn" onclick="selectStep('train')">Go to Step 4: Train on Colab G4 →</button>
-         <button class="btn secondary sm" onclick="apiPost('/api/export/run')">Refresh SFT Dataset (${c.passed_runs} lessons)</button>`
+         <button class="btn secondary sm" onclick="confirmExport()">Refresh SFT Dataset (${c.passed_runs} lessons)</button>`
       : `<button class="btn" onclick="selectStep('collect')">Start Step 2: Collect Traces →</button>`;
   }
 
@@ -765,8 +918,8 @@ function renderHarvestStep() {
             <div class="field"><label>Merged since</label><input id="h-since" value="2026-10-15" /></div>
           </div>
           <div style="display:flex;gap:8px;margin-top:14px;">
-            <button class="btn" onclick="apiPost('/api/harvest/start',{per_repo:+document.getElementById('h-per').value,min_lines:+document.getElementById('h-lines').value,workers:+document.getElementById('h-wrk').value,since:document.getElementById('h-since').value})">Start Harvest ($0)</button>
-            <button class="btn danger" onclick="apiPost('/api/harvest/stop')">Stop</button>
+            <button class="btn" onclick="confirmHarvestStart()">Start Harvest ($0)</button>
+            <button class="btn danger" onclick="confirmHarvestStop()">Stop</button>
           </div>
         </div>
       </div>
@@ -810,7 +963,7 @@ function renderCollectStep() {
       </div>
       <div style="display:flex;gap:8px;">
         <button class="btn secondary sm" onclick="openRaw('collect_batch')">View Raw Log</button>
-        ${c.passed_runs > (STATE.curate.exported_count || 0) ? `<button class="btn sm" onclick="apiPost('/api/export/run')">Pack ${c.passed_runs} Saved Lessons →</button>` : ''}
+        ${c.passed_runs > (STATE.curate.exported_count || 0) ? `<button class="btn sm" onclick="confirmExport()">Pack ${c.passed_runs} Saved Lessons →</button>` : ''}
       </div>
     </div>
 
@@ -926,8 +1079,8 @@ function renderCollectStep() {
               <div class="field"><label>Hard USD Cap</label><input id="c-usd" type="number" step="1" value="10" /></div>
             </div>
             <div style="display:flex;gap:8px;margin-top:12px;">
-              <button class="btn" onclick="apiPost('/api/collect/start',{model:document.getElementById('c-model').value,run:document.getElementById('c-run').value,workers:+document.getElementById('c-wrk').value,max_total_usd:+document.getElementById('c-usd').value})">Start Batch</button>
-              <button class="btn danger" onclick="apiPost('/api/collect/stop')">Stop</button>
+              <button class="btn" onclick="confirmCollectStart()">Start Batch</button>
+              <button class="btn danger" onclick="confirmCollectStop()">Stop</button>
             </div>
           </div>
         </details>
@@ -950,7 +1103,7 @@ function renderCurateStep() {
       </div>
       <div style="display:flex;gap:8px;align-items:center;">
         <span class="badge saved">✓ 0 / 7 Eval Bugs Leaked</span>
-        <button class="btn" onclick="apiPost('/api/export/run')">${outOfSync ? `Sync Latest (${c.passed_runs} Lessons)` : 'Re-Export Dataset'}</button>
+        <button class="btn" onclick="confirmExport()">${outOfSync ? `Sync Latest (${c.passed_runs} Lessons)` : 'Re-Export Dataset'}</button>
       </div>
     </div>
 
@@ -1063,7 +1216,7 @@ function renderTrainStep() {
             <div style="padding:10px 12px;border-radius:8px;background:var(--green-soft);border:1px solid var(--green-border);margin-bottom:12px;">
               <div style="font-weight:700;color:var(--green);margin-bottom:4px;">Active Colab VM(s):</div>
               ${vms.map(v => `<div class="mono" style="font-size:12px;">${esc(v)}</div>`).join('')}
-              <button class="btn danger sm" style="margin-top:8px;" onclick="apiPost('/api/colab/terminate',{})">Terminate All Colab VMs</button>
+              <button class="btn danger sm" style="margin-top:8px;" onclick="confirmColabTerminate()">Terminate All Colab VMs</button>
             </div>
           ` : ''}
 
@@ -1081,11 +1234,9 @@ function renderTrainStep() {
               <input id="g-ret" type="number" value="25" />
             </div>
           </div>
-          <label class="check-row">
-            <input type="checkbox" id="g-bill" />
-            <span>Confirm starting a billing Google Colab GPU session (~11.2 CU/hr for G4).</span>
-          </label>
-          <button class="btn" onclick="if(!document.getElementById('g-bill').checked){toast('Check the billing confirmation box first');return;} apiPost('/api/colab/request',{accelerator:document.getElementById('g-acc').value,retries:+document.getElementById('g-ret').value,confirm_billing:true})">Request Colab GPU</button>
+          <div style="margin-top:14px;">
+            <button class="btn" onclick="confirmColabRequest()">Request Colab GPU…</button>
+          </div>
         </div>
       </div>
 
@@ -1105,13 +1256,9 @@ function renderTrainStep() {
             <div class="field"><label>Grad Accum</label><input id="t-ga" type="number" value="4" /></div>
             <div class="field"><label>Max Context</label><input id="t-seq" type="number" value="32768" /></div>
           </div>
-          <label class="check-row">
-            <input type="checkbox" id="t-bill" />
-            <span>Confirm launching BF16 LoRA training on the active Colab GPU (downloads adapter & auto-stops when done).</span>
-          </label>
-          <div style="display:flex;gap:8px;">
-            <button class="btn" onclick="if(!document.getElementById('t-bill').checked){toast('Check confirmation box first');return;} apiPost('/api/train/start',{epochs:+document.getElementById('t-ep').value,lr:document.getElementById('t-lr').value,grad_accum:+document.getElementById('t-ga').value,max_seq_len:+document.getElementById('t-seq').value,confirm_billing:true})">Start G4 Training Run</button>
-            <button class="btn danger" onclick="apiPost('/api/train/stop')">Stop</button>
+          <div style="display:flex;gap:8px;margin-top:14px;">
+            <button class="btn" onclick="confirmTrainStart()">Start G4 Training Run…</button>
+            <button class="btn danger" onclick="confirmTrainStop()">Stop</button>
           </div>
         </div>
       </div>
@@ -1235,7 +1382,7 @@ async function fetchState(forceColab=false) {
   } catch (e) { console.error(e); }
 }
 
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeGuide(); closeRaw(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeConfirm(); closeGuide(); closeRaw(); } });
 fetchState(true);
 setInterval(() => fetchState(false), 3500);
 </script>
