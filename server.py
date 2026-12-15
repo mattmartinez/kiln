@@ -201,11 +201,36 @@ def _read_harvest_state() -> dict:
     }
 
 
-def _scan_active_workers() -> list[dict]:
+def _load_manifest_tasks() -> dict:
+    if MANIFEST_PATH.exists():
+        try:
+            return json.loads(MANIFEST_PATH.read_text(encoding="utf-8")).get("tasks") or {}
+        except Exception:
+            pass
+    return {}
+
+
+def _tool_to_phase(tool_name: str) -> str:
+    t = (tool_name or "").lower()
+    if t in ("read",):
+        return "Reading code"
+    if t in ("grep", "glob", "find"):
+        return "Searching codebase"
+    if t in ("edit", "write"):
+        return "Writing fix"
+    if t in ("bash",):
+        return "Running tests / shell"
+    if t in ("todo",):
+        return "Planning steps"
+    return "Thinking"
+
+
+def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
     """Scan ~/.local/state/llm-eval/swe26-train/ for live actively-running omp task containers."""
     workers = []
     if not TRAIN_STATE_ROOT.exists():
         return workers
+    mtasks = manifest_tasks if manifest_tasks is not None else _load_manifest_tasks()
     now = time.time()
     # Find task dirs whose stdout.jsonl was modified recently and lacks check.txt
     for run_dir in sorted(TRAIN_STATE_ROOT.iterdir(), key=lambda p: p.stat().st_mtime if p.is_dir() else 0, reverse=True):
@@ -268,10 +293,17 @@ def _scan_active_workers() -> list[dict]:
             parts = tdir.name.split("_")
             lang = parts[1] if len(parts) > 2 else "?"
             elapsed = int(now - tdir.stat().st_ctime)
+            spec = mtasks.get(tdir.name) or {}
+            repo_full = spec.get("repo") or ""
+            repo_short = repo_full.split("/")[-1] if "/" in repo_full else repo_full
             workers.append({
                 "task": tdir.name,
                 "run": run_dir.name,
-                "lang": lang,
+                "lang": spec.get("lang") or lang,
+                "repo": repo_short,
+                "pr": spec.get("pr"),
+                "title": (spec.get("title") or tdir.name)[:100],
+                "phase": _tool_to_phase(last_tool),
                 "turns": turns,
                 "tools": tools,
                 "out_tokens": out_tok,
@@ -289,13 +321,20 @@ def _scan_active_workers() -> list[dict]:
 
 
 def _read_collect_state() -> dict:
+    mtasks = _load_manifest_tasks()
     rows = []
     if TRAIN_RESULTS_PATH.exists():
         for ln in TRAIN_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
             if not ln.strip():
                 continue
             try:
-                rows.append(json.loads(ln))
+                r = json.loads(ln)
+                spec = mtasks.get(r.get("task", "")) or {}
+                repo_full = spec.get("repo") or ""
+                r["repo"] = repo_full.split("/")[-1] if "/" in repo_full else repo_full
+                r["pr"] = spec.get("pr")
+                r["title"] = (spec.get("title") or r.get("task") or "")[:96]
+                rows.append(r)
             except Exception:
                 pass
 
@@ -326,7 +365,7 @@ def _read_collect_state() -> dict:
             "finals": txt.count("FINAL_"),
         }
 
-    active_workers = _scan_active_workers()
+    active_workers = _scan_active_workers(mtasks)
     active_procs = _proc_running("swe26-train/collect.py") + _proc_running("run_train.sh")
     return {
         "total_runs": len(rows),
