@@ -65,6 +65,12 @@ COLAB_CACHE: dict = {
     "balance": None,
     "rate_per_hour": 0.0,
     "assignments": [],
+    "box_info": None,
+    "vm_first_seen": None,
+    "idle_since": None,
+    "idle_timeout_min": 10,
+    "watchdog_enabled": True,
+    "watchdog_last_action": None,
     "error": None,
 }
 
@@ -158,15 +164,89 @@ def _refresh_colab_cache(force: bool = False) -> dict:
     except Exception:
         pass
 
+    # Parse latest hardware box probe line from colab-vm.log or g4-train.log
+    box_info = None
+    for lf in (LOGS_DIR / "g4-train.log", LOGS_DIR / "colab-vm.log"):
+        if lf.exists():
+            try:
+                for ln in reversed(lf.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]):
+                    if "[restore] box:" in ln:
+                        box_info = ln.split("[restore] box:", 1)[1].strip()
+                        break
+            except Exception:
+                pass
+        if box_info:
+            break
+
+    with PROCS_LOCK:
+        active_gpu_work = any(
+            (PROCS.get(k) and PROCS[k]["proc"].poll() is None)
+            for k in ("g4_train", "colab_vm")
+        )
+
+    now_ts = time.time()
     with COLAB_CACHE_LOCK:
+        prev_first = COLAB_CACHE.get("vm_first_seen")
+        prev_idle = COLAB_CACHE.get("idle_since")
+        if assignments:
+            vm_first = prev_first or now_ts
+            idle_since = None if active_gpu_work else (prev_idle or now_ts)
+        else:
+            vm_first = None
+            idle_since = None
         COLAB_CACHE.update({
-            "ts": time.time(),
+            "ts": now_ts,
             "balance": balance,
             "rate_per_hour": rate,
             "assignments": assignments,
+            "box_info": box_info if assignments else None,
+            "vm_first_seen": vm_first,
+            "idle_since": idle_since,
             "error": err,
         })
-        return dict(COLAB_CACHE)
+        out = dict(COLAB_CACHE)
+        out["uptime_s"] = int(now_ts - vm_first) if vm_first else 0
+        out["idle_s"] = int(now_ts - idle_since) if idle_since else 0
+        out["idle_remaining_s"] = max(0, int(out["idle_timeout_min"] * 60 - out["idle_s"])) if (idle_since and out["watchdog_enabled"]) else None
+        out["active_gpu_work"] = active_gpu_work
+        return out
+
+
+def _terminate_all_colab_vms() -> str:
+    outs = []
+    if COLAB_PY.exists():
+        term_code = (
+            "from colab_cli.common import state\n"
+            "for a in list(state.client.list_assignments()):\n"
+            "    print('TERMINATING', a.endpoint)\n"
+            "    state.client.unassign(a.endpoint)\n"
+        )
+        p1 = subprocess.run([str(COLAB_PY), "-c", term_code], capture_output=True, text=True, timeout=25)
+        outs.append((p1.stdout + "\n" + p1.stderr).strip())
+    if COLAB_BIN.exists():
+        p2 = subprocess.run([str(COLAB_BIN), "stop", "--all"], capture_output=True, text=True, timeout=25)
+        outs.append((p2.stdout + "\n" + p2.stderr).strip())
+    return "\n".join(x for x in outs if x)
+
+
+def _colab_idle_watchdog_loop() -> None:
+    """Auto-release active Colab VMs after `idle_timeout_min` (default 10m) of zero training activity."""
+    while True:
+        time.sleep(20)
+        try:
+            st = _refresh_colab_cache(force=False)
+            if not st.get("assignments") or not st.get("watchdog_enabled"):
+                continue
+            rem = st.get("idle_remaining_s")
+            if rem is not None and rem <= 0:
+                msg = f"Auto-released idle Colab GPU after {st['idle_timeout_min']}m inactivity at {time.strftime('%H:%M:%S')}"
+                print(f"[watchdog] {msg}", flush=True)
+                _terminate_all_colab_vms()
+                with COLAB_CACHE_LOCK:
+                    COLAB_CACHE["watchdog_last_action"] = msg
+                _refresh_colab_cache(force=True)
+        except Exception as e:
+            print(f"[watchdog] err: {e}", flush=True)
 
 
 def _read_harvest_state() -> dict:
@@ -1140,28 +1220,33 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             self._json(200, _stop_managed("colab_vm"))
             return
 
+        if path == "/api/colab/watchdog":
+            with COLAB_CACHE_LOCK:
+                if "idle_timeout_min" in body:
+                    COLAB_CACHE["idle_timeout_min"] = max(1, min(240, int(body["idle_timeout_min"])))
+                if "watchdog_enabled" in body:
+                    COLAB_CACHE["watchdog_enabled"] = bool(body["watchdog_enabled"])
+                # Reset idle clock when user updates timeout
+                if COLAB_CACHE.get("idle_since"):
+                    COLAB_CACHE["idle_since"] = time.time()
+                res = {
+                    "ok": True,
+                    "idle_timeout_min": COLAB_CACHE["idle_timeout_min"],
+                    "watchdog_enabled": COLAB_CACHE["watchdog_enabled"],
+                    "message": f"Idle auto-stop {'enabled (' + str(COLAB_CACHE['idle_timeout_min']) + ' min)' if COLAB_CACHE['watchdog_enabled'] else 'disabled'}",
+                }
+            self._json(200, res)
+            return
+
         if path == "/api/colab/terminate":
             ep = str(body.get("endpoint") or "").strip()
-            outs = []
             if ep and COLAB_PY.exists():
                 p = subprocess.run([str(COLAB_PY), str(COLABLLM_SCRIPTS / "colab_vm.py"), "terminate", "--endpoint", ep], capture_output=True, text=True, timeout=25)
-                outs.append((p.stdout + "\n" + p.stderr).strip())
+                out = (p.stdout + "\n" + p.stderr).strip()
             else:
-                if COLAB_PY.exists():
-                    # Terminate every server-truth assignment directly so no orphaned VM keeps billing
-                    term_code = (
-                        "from colab_cli.common import state\n"
-                        "for a in list(state.client.list_assignments()):\n"
-                        "    print('TERMINATING', a.endpoint)\n"
-                        "    state.client.unassign(a.endpoint)\n"
-                    )
-                    p1 = subprocess.run([str(COLAB_PY), "-c", term_code], capture_output=True, text=True, timeout=25)
-                    outs.append((p1.stdout + "\n" + p1.stderr).strip())
-                if COLAB_BIN.exists():
-                    p2 = subprocess.run([str(COLAB_BIN), "stop", "--all"], capture_output=True, text=True, timeout=25)
-                    outs.append((p2.stdout + "\n" + p2.stderr).strip())
+                out = _terminate_all_colab_vms()
             _refresh_colab_cache(force=True)
-            self._json(200, {"ok": True, "output": "\n".join(x for x in outs if x)})
+            self._json(200, {"ok": True, "output": out})
             return
 
         if path == "/api/train/start":
@@ -1184,8 +1269,9 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=3030)
     args = ap.parse_args()
 
-    # Warm Colab cache in background on boot so first paint is instant
+    # Warm Colab cache & launch 10-min idle auto-stop watchdog in background
     threading.Thread(target=_refresh_colab_cache, kwargs={"force": True}, daemon=True).start()
+    threading.Thread(target=_colab_idle_watchdog_loop, daemon=True).start()
 
     srv = ThreadingHTTPServer((args.host, args.port), FoundryHandler)
     print(f"KILN Command Center listening on http://{args.host}:{args.port}/", flush=True)

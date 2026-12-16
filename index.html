@@ -671,6 +671,21 @@ function confirmColabStopReq() {
   });
 }
 
+function confirmWatchdogSave() {
+  const mins = Math.max(1, Math.min(240, +document.getElementById('wd-min').value || 10));
+  const en = document.getElementById('wd-en').checked;
+  openConfirm({
+    title: en ? `Set Idle Auto-Stop to ${mins} Minutes?` : 'Disable Idle Auto-Stop Watchdog?',
+    desc: en
+      ? `If a Colab GPU sits idle (no training running) for ${mins} consecutive minutes, KILN will automatically terminate the VM on Google's servers to stop CU billing.`
+      : 'Warning: disabling the watchdog means an idle Colab GPU will keep billing CU until you manually terminate it or Colab disconnects it.',
+    cost: en ? `<strong>Safety:</strong> Protects your Colab balance automatically (${mins}m timeout).` : '<strong>Warning:</strong> Manual shutdown required.',
+    danger: !en,
+    confirmLabel: en ? `Save ${mins}m Auto-Stop` : 'Disable Watchdog',
+    run: () => apiPost('/api/colab/watchdog', { idle_timeout_min: mins, watchdog_enabled: en }),
+  });
+}
+
 function confirmColabTerminate() {
   openConfirm({
     title: 'Terminate All Active Google Colab VMs?',
@@ -1330,12 +1345,36 @@ function renderTrainStep() {
           </div>
 
           ${vms.length ? `
-            <div style="padding:10px 12px;border-radius:8px;background:var(--green-soft);border:1px solid var(--green-border);margin-bottom:12px;">
-              <div style="font-weight:700;color:var(--green);margin-bottom:4px;">Active Colab VM(s):</div>
-              ${vms.map(v => `<div class="mono" style="font-size:12px;">${esc(v)}</div>`).join('')}
-              <button class="btn danger sm" style="margin-top:8px;" onclick="confirmColabTerminate()">Terminate All Colab VMs</button>
+            <div style="padding:12px 14px;border-radius:8px;background:var(--green-soft);border:1px solid var(--green-border);margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                <span style="font-weight:700;color:var(--green);">● Active Colab Session</span>
+                <span class="mono" style="font-size:11.5px;color:var(--text);">Uptime: <strong>${fmtDur(col.uptime_s||0)}</strong> · Burn: <strong>${(col.rate_per_hour||11.2).toFixed(1)} CU/hr</strong></span>
+              </div>
+              ${vms.map(v => `<div class="mono" style="font-size:12px;color:var(--text);">${esc(v)}</div>`).join('')}
+              ${col.box_info ? `<div class="mono" style="font-size:11.5px;color:var(--muted);margin-top:5px;">${esc(col.box_info)}</div>` : ''}
+              <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(63,185,80,0.25);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;">
+                <span>${col.active_gpu_work
+                  ? '<span style="color:var(--ember);font-weight:700;">● Training active — idle watchdog paused</span>'
+                  : (col.watchdog_enabled && col.idle_remaining_s != null
+                      ? `<span style="color:var(--gold);font-weight:700;">⏱ Idle — auto-releasing GPU in ${fmtDur(col.idle_remaining_s)}</span>`
+                      : '<span style="color:var(--muted);">Idle watchdog paused/disabled</span>')}</span>
+                <button class="btn danger sm" onclick="confirmColabTerminate()">Terminate All Colab VMs</button>
+              </div>
             </div>
           ` : ''}
+
+          <div style="padding:10px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--border);margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;">
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input type="checkbox" id="wd-en" ${col.watchdog_enabled !== false ? 'checked' : ''} />
+              <span><strong>Auto-release idle GPU</strong> after</span>
+            </label>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <input id="wd-min" type="number" min="1" max="240" value="${col.idle_timeout_min || 10}" style="width:62px;background:var(--bg);color:var(--text);border:1px solid var(--border-strong);border-radius:6px;padding:4px 7px;" />
+              <span style="color:var(--muted);">min</span>
+              <button class="btn secondary sm" onclick="confirmWatchdogSave()">Save</button>
+            </div>
+          </div>
+          ${col.watchdog_last_action ? `<div style="font-size:11.5px;color:var(--gold);margin:-8px 0 12px;">${esc(col.watchdog_last_action)}</div>` : ''}
 
           <div class="form-grid">
             <div class="field">
