@@ -2,6 +2,10 @@
 
 All notable changes to **KILN** are documented in this file.
 
+## [Unreleased]
+
+- Clarified in `README.md`, `index.html`, and the How KILN Works guide that standalone Google Colab GPU/TPU provisioning and management is a first-class workflow usable for any workload without the optional LoRA pipeline.
+
 ## [v0.2.1] — 2026-12-16
 
 - Requesting Colab hardware now renders the attempt log newest-first with a round progress bar, tier index (`1/3`), and explicit HTTP `503`/`429` reasons so refreshes immediately show the active attempt without scrolling.

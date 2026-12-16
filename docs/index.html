@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#080706">
-<title>KILN — Colab compute and training</title>
-<meta name="description" content="Follow a LoRA training run from verified bugs to a held-out exam. Inspect teacher traces, GPU use and loss in an interactive replay.">
-<meta property="og:title" content="KILN — Inside a LoRA training run">
-<meta property="og:description" content="Replay Qwen4 and Inkling training, inspect a lesson and compare held-out results. No account or billing.">
+<title>KILN — Google Colab GPU/TPU Console &amp; LoRA Training</title>
+<meta name="description" content="Local console for standalone Google Colab GPU/TPU provisioning, model serving, and optional 5-step LoRA training. Request hardware for any workload or follow a run live.">
+<meta property="og:title" content="KILN — Google Colab Compute Console &amp; LoRA Training">
+<meta property="og:description" content="Request Google Colab GPUs/TPUs for any workload, serve models via ColabLLM, or follow an optional LoRA training run. Interactive replay with no account or billing.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://mattmartinez.github.io/kiln/">
 <meta property="og:image" content="https://mattmartinez.github.io/kiln/preview.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="KILN — Inside a LoRA training run">
-<meta name="twitter:description" content="Explore a training run, one verified lesson at a time.">
+<meta name="twitter:title" content="KILN — Google Colab Compute Console &amp; LoRA Training">
+<meta name="twitter:description" content="Standalone Google Colab GPU/TPU console with waterfall retries, CU tracking, and optional LoRA training.">
 <meta name="twitter:image" content="https://mattmartinez.github.io/kiln/preview.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff6b1a' d='M2 4h7v24H2zM12 15 21 4h9L19 16l11 12h-9L12 17zM12 21l6 7h-6z'/%3E%3C/svg%3E">
 <style>
@@ -823,9 +823,9 @@ label.device .num:last-child{grid-column:-2}
   <p class="empty" hidden id="sku-empty"></p>
 </dialog>
 <dialog id="guide" aria-labelledby="guide-title"><div class="pad split"><h2 id="guide-title">How KILN works</h2><button data-close>Close</button></div><div class="pad stack">
-  <p><strong>Colab compute.</strong> Choose hardware and request a session with no dataset or training. GPU only registers a CLI session on the runner. Run a model serves a compatible model through ColabLLM instead. Check the hourly rate and release the VM when finished.</p>
+  <p><strong>Colab compute (standalone).</strong> Use KILN purely to rent and manage Google Colab GPUs or TPUs for any workload — no LoRA setup or dataset required. <strong>GPU only</strong> grabs hardware (single tier or auto-waterfall retries) and registers session <code>kiln-g4</code> in the runner’s Colab CLI for shells, scripts, or notebooks. <strong>Run a model</strong> serves a compatible LLM through ColabLLM. Track CU balance, release individual VMs, and guard against forgotten sessions with automatic idle shutdown.</p>
   <p><strong>Model SKUs.</strong> Browse all model and hardware combinations before choosing a GPU. Selecting a row fills in the session settings. Review the cost before confirming.</p>
-  <p>Turn successful bug fixes into a small model update (a LoRA adapter). Each stage keeps its own evidence. Inspect any stage without interrupting a job.</p>
+  <p><strong>Optional 5-step LoRA pipeline.</strong> If you also want LoRA distillation, turn verified bug fixes into a small model update (a LoRA adapter). Each stage keeps its own evidence. Inspect any stage without interrupting a job.</p>
   <p><strong>01 Find bugs.</strong> Harvest downloads merged GitHub PRs and dependencies, then builds and tests them on the runner’s CPU, RAM and disk — no GPU or teacher API needed. A regression test must fail before the fix and pass afterward, while existing tests stay green.</p>
   <p><strong>02 Record.</strong> The teacher tries to fix each bug in an offline sandbox. KILN reads the model ID from assistant messages. “Requested” means the batch named a model but the worker hasn’t reported one. API calls can cost money even without a Colab VM.</p>
   <p><strong>03 Pack.</strong> Group verified lessons into a dataset. Open a lesson to distinguish what the student learns from what it only reads.</p>
@@ -1722,8 +1722,8 @@ function drawOptions() {
     text('model-name',modelLabel(model));
     text('model-info',`${model.verified?'Verified on this hardware':'Not verified on this hardware'} · ~${model.eta} min startup${model.context?` · ${num(model.context)} tokens of context`:''}`);
   }
-  text('bare-info',auto?'Each round tries G4 → H100 → A100 High-RAM. The first assignment wins.':
-    `Use the ${kind} directly from the runner’s Colab CLI. No model or dataset required.`);
+  text('bare-info',auto?'Each round tries G4 → H100 → A100 High-RAM and binds the first available VM to session kiln-g4 for any Colab CLI workload — no LoRA setup required.':
+    `Binds this ${kind} to session kiln-g4 in the runner’s Colab CLI for any workload (shell, scripts, notebooks, or training). No model or dataset required.`);
   show('request-rounds',!serving);$('g-ret').disabled=serving;
   text('chosen',auto?'Auto':deviceName(id));
   text('price',attached?liveRate():auto && range!=='—'?`~${range} CU/hr`:device?.rate?`~${device.rate.toFixed(2)} CU/hr`:'Rate unavailable');
@@ -1851,7 +1851,7 @@ function render() {
   const trainable=demo || (g.sessions?.length===1 && q.devices.some(x=>x.train && x.id===g.sessions[0].device));
   if(step==='compute'){
     title='Request a GPU';
-    status='No training required. Colab checks capacity on request.';
+    status='Use any Colab GPU or TPU for your own CLI/script workloads, serve a model via ColabLLM, or train a LoRA. No training setup required. Colab checks capacity on request.';
     const job=managed.colab_vm;
     if(serving){
       const selected=q.recipes.find(r=>r.id===q.selected);

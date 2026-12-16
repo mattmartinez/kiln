@@ -1,30 +1,33 @@
 # KILN
 
-**Zero-dependency LoRA distillation command center.**
+**Zero-dependency Google Colab GPU/TPU compute console & optional LoRA distillation command center.**
 
 [![Live Interactive Demo](https://img.shields.io/badge/Live_Demo-Try_in_Browser-ff8c42?style=for-the-badge)](https://mattmartinez.github.io/kiln/)
 [![Latest Release](https://img.shields.io/github/v/release/mattmartinez/kiln?style=for-the-badge&color=2ea043)](https://github.com/mattmartinez/kiln/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
-KILN is a local Python stdlib console (`127.0.0.1:3030`) for Colab compute and LoRA distillation. Request a machine, serve a model or follow a training run from verified bugs to held-out evaluation.
+KILN is a local Python stdlib web console (`127.0.0.1:3030`) with two independent uses:
 
-**[→ Open the Live Interactive Demo](https://mattmartinez.github.io/kiln/)** *(replays real Qwen4-35B-A3B & Inkling-2-Mini Kimi K3.1 Pro training runs, clickable teacher traces, and GPU waterfall logs directly in your browser — zero setup, zero billing).*
+1. **Standalone Google Colab GPU/TPU compute (no LoRA setup required)** — Use KILN on its own as a clean operator console for Google Colab compute, similar to ColabLLM. Compare GPUs and TPUs (`G4 96 GB`, `H100 80 GB`, `A100 80 GB High-RAM`, `A100 40 GB`, `L4 24 GB`, `T4 16 GB`, `v5e-1`, `v6e-1`), run automatic waterfall retries until capacity opens up, grab a VM for **any workload you want** (shells, scripts, notebooks, custom PyTorch/eval jobs via `colab exec -s kiln-g4`), or serve a compatible LLM through ColabLLM — with live compute-unit (`CU`) tracking, per-VM release, and automatic idle shutdown.
+2. **Optional 5-step LoRA distillation pipeline** — When you also want end-to-end LoRA training, KILN adds a full observable pipeline from post-cutoff bug harvesting and teacher trace collection through dataset packing, BF16 LoRA training, and locked-out benchmark grading.
+
+**[→ Open the Live Interactive Demo](https://mattmartinez.github.io/kiln/)** *(replays real GPU waterfall provisioning, Qwen4-35B-A3B & Inkling-2-Mini training runs, and clickable teacher traces directly in your browser — zero setup, zero billing).*
 
 ![KILN training replay showing progress, loss and GPU readings](docs/preview.png)
 
 ---
 
-## Colab compute
+## Standalone Colab Compute (Use for Any Workload)
 
-Open **Request GPU** from any stage. Compare memory and estimated compute units per hour. Colab checks capacity on request, not while browsing. No training data is required.
+You do **not** need the LoRA pipeline, training scripts, or any dataset to use KILN. Open **00 Colab compute** (or **Request GPU** from any stage) to rent, monitor, and release Google Colab GPUs and TPUs for whatever you want to run. Colab checks capacity on request, not while browsing.
 
-- **GPU only** (default): choose a device, review the number of rounds and confirm. Active requests open a two-column monitor with a round progress bar, live tier/round/status/billing strip, newest-first attempt log (surfacing `HTTP 503` / `429` reasons without scrolling), and an always-open **Automatic idle shutdown** panel. After setup, use the `kiln-g4` session in the runner's Colab CLI. **Stop request** cancels retries; **Release VM** ends billing after shutdown.
+- **GPU / TPU only** (default): pick a specific GPU/TPU or **Auto Waterfall** (`G4 96 GB` → `H100 80 GB` → `A100 80 GB High-RAM`), choose retry rounds, and confirm. Active requests open a two-column monitor with a round progress bar, live tier/round/status/billing strip, newest-first attempt log (surfacing `HTTP 503` / `429` reasons without scrolling), and an always-open **Automatic idle shutdown** panel. Once assigned, the VM is registered as session `kiln-g4` in the runner's `google-colab-cli` so you can run any command, script, or interactive shell (`colab exec -s kiln-g4 ...`, `colab upload`, `colab download`). **Stop request** cancels retries; **Release VM** ends billing after shutdown.
 - **Model SKUs**: search the full catalog by model, format or SKU, or filter by hardware. Compare context, hourly rate and verification status. Choosing a row fills in the device and model without starting a request.
 - **Run a model**: choose a specific device and a compatible model. Review its verification status, context and estimated startup time. Confirm to serve it through ColabLLM, not to train it. With one compatible VM already assigned, **Load model** targets that machine. Open `http://127.0.0.1:3020/` on the runner for chat. **Stop model & VM** releases the machine.
 
 ![KILN Colab compute live waterfall GPU request with round progress, newest-first attempt log and always-open idle shutdown controls](docs/preview-compute.png)
 
-## 5-Step Factory Floor
+## Optional 5-Step LoRA Factory Floor
 
 1. **Step 1 · Find Bugs** — Filter the verified pool by repository or language and open the original GitHub PR. Harvest uses the runner’s network, CPU, RAM and disk, not a GPU or teacher API. It downloads code and dependencies and runs repository tests locally. Existing tests must pass before and after the fix; the regression test must fail before and pass after. The per-repo target includes bugs already saved.
 2. **Step 2 · Record Teacher Traces** — See the teacher, task, current activity and spend for each worker. Open a worker for its log or a recorded attempt for that teacher’s trace.
@@ -55,19 +58,24 @@ Open **Request GPU** from any stage. Compare memory and estimated compute units 
 
 ## Quick Start
 
-**The console only** needs Python 3.10+ (standard library). The training pipeline is **not included**. For a complete example without local tools, accounts or charges, [open the replay](https://mattmartinez.github.io/kiln/).
+**The console itself** needs only Python 3.10+ (standard library). You can run **Standalone Colab compute** without installing any of the LoRA pipeline tools. For a complete browser walkthrough without local tools, accounts or charges, [open the replay](https://mattmartinez.github.io/kiln/).
 
 ### What you need to run jobs
 
-These are external tools from the original training setup, not packages installed by KILN:
+**Standalone Colab compute (use KILN for any GPU/TPU workload):**
+
+| Operation | Required inputs |
+| --- | --- |
+| Request & manage Colab GPUs / TPUs | Authenticated `google-colab-cli` and its Python environment, plus `~/ColabLLM/scripts/colab_vm.py` and `restore.py`. `colab_ccu.py` supplies live CU balance when present. |
+| Serve a model or view hardware rate estimates | ColabLLM running on the same machine at `127.0.0.1:3020` with Colab connected. Bare GPU/TPU requests work without ColabLLM running. |
+
+**Optional 5-step LoRA distillation pipeline (only needed if you use Steps 01–05):**
 
 | Operation | Required inputs |
 | --- | --- |
 | Find bugs | `~/bench/swe26-train/harvest.py`, GitHub access and local test environments |
 | Record solutions | `collect.py` in the same directory, a teacher API account and the offline sandbox setup |
 | Pack lessons | `export_sft.py`, collected results and the held-out evaluation manifest |
-| Request a GPU | Authenticated `google-colab-cli` and its Python environment, `~/ColabLLM/scripts/colab_vm.py` and `restore.py`. `colab_ccu.py` supplies usage data when present. |
-| Run a model or see hardware rate estimates | ColabLLM running on the same machine at `127.0.0.1:3020` with Colab connected. Bare requests work without that listener. |
 | Train | `train_lora.py` (Qwen4) or `train_lora_inkling.py` (Inkling) in the training directory, packed JSONL, the Colab CLI and an assigned GPU |
 | Compare results | Run the external patch and evaluation tools separately; KILN reads adapters and `~/bench/swe26/results.jsonl`. |
 
