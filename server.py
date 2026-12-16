@@ -740,8 +740,26 @@ def _launch_g4_training(cfg: dict) -> dict:
 
     colab_py = str(COLAB_PY if COLAB_PY.exists() else sys.executable)
     restore_py = COLABLLM_SCRIPTS / "restore.py"
+    # Auto-detect whichever live Colab GPU assignment exists (G4, H100, or A100) and adopt it as `kiln-g4`
+    adopt_script = STATE_DIR / "adopt_live_gpu.py"
+    adopt_script.write_text(
+        "import subprocess, sys\n"
+        "from colab_cli.common import state\n"
+        f"restore_py = {str(restore_py)!r}\n"
+        f"session = {session!r}\n"
+        "live = list(state.client.list_assignments())\n"
+        "if not live:\n"
+        "    raise SystemExit('No live Colab GPU assignment found! Request a GPU first.')\n"
+        "a = live[0]\n"
+        "acc = getattr(getattr(a, 'accelerator', None), 'value', 'G4')\n"
+        "shp = 'hm' if 'HIGH' in str(getattr(getattr(a, 'machine_shape', None), 'name', '')).upper() else 'st'\n"
+        "print(f'Adopting live Colab assignment: {acc} ({shp}) endpoint={a.endpoint} -> session {session}', flush=True)\n"
+        "rc = subprocess.call([sys.executable, restore_py, '-n', session, '--accelerator', acc, '--shape', shp, '--endpoint', a.endpoint, '--min-vram-gib', '70'])\n"
+        "sys.exit(rc)\n",
+        encoding="utf-8",
+    )
     adopt_block = (
-        f'"{colab_py}" "{restore_py}" -n "{session}" --accelerator "{accelerator}" --shape "{shape}" --min-vram-gib 70\n'
+        f'"{colab_py}" "{adopt_script}"\n'
         if restore_py.exists()
         else f'echo "Using existing colab session {session}"\n'
     )
@@ -1069,26 +1087,57 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             if not body.get("confirm_billing"):
                 self._json(400, {"ok": False, "error": "Billing confirmation required"})
                 return
-            acc = str(body.get("accelerator") or "G4").upper()
+            acc = str(body.get("accelerator") or "WATERFALL").upper()
             shape = str(body.get("shape") or ("hm" if acc == "A100" else "st"))
             retries = int(body.get("retries") or 25)
-            backoff = int(body.get("backoff") or 12)
+            backoff = int(body.get("backoff") or 10)
             colab_py = str(COLAB_PY if COLAB_PY.exists() else sys.executable)
+            adopt_py = STATE_DIR / "adopt_after_request.py"
+            adopt_py.write_text(
+                "import subprocess, sys\n"
+                "from colab_cli.common import state\n"
+                f"restore_py = {str(COLABLLM_SCRIPTS / 'restore.py')!r}\n"
+                "live = list(state.client.list_assignments())\n"
+                "if not live:\n"
+                "    sys.exit(0)\n"
+                "a = live[0]\n"
+                "acc = getattr(getattr(a, 'accelerator', None), 'value', 'G4')\n"
+                "shp = 'hm' if 'HIGH' in str(getattr(getattr(a, 'machine_shape', None), 'name', '')).upper() else 'st'\n"
+                "print(f'[kiln] Adopting allocated {acc} ({shp}) {a.endpoint} as session kiln-g4...', flush=True)\n"
+                "sys.exit(subprocess.call([sys.executable, restore_py, '-n', 'kiln-g4', '--accelerator', acc, '--shape', shp, '--endpoint', a.endpoint, '--min-vram-gib', '70']))\n",
+                encoding="utf-8",
+            )
+            if acc == "WATERFALL":
+                targets_json = json.dumps([
+                    {"accelerator": "G4", "variant": "GPU", "shape": "st"},
+                    {"accelerator": "H100", "variant": "GPU", "shape": "st"},
+                    {"accelerator": "A100", "variant": "GPU", "shape": "hm"},
+                ])
+                req_cmd = (
+                    f'"{colab_py}" "{COLABLLM_SCRIPTS / "colab_vm.py"}" request '
+                    f"--targets-json '{targets_json}' --retries '{retries}' "
+                    f"--backoff '{backoff}' --max-backoff 45 --backoff-mode exponential\n"
+                )
+            else:
+                req_cmd = (
+                    f'"{colab_py}" "{COLABLLM_SCRIPTS / "colab_vm.py"}" request '
+                    f'--accelerator "{acc}" --shape "{shape}" --retries "{retries}" '
+                    f'--backoff "{backoff}" --max-backoff 45 --backoff-mode exponential\n'
+                )
             req_sh = STATE_DIR / "request_colab_gpu.sh"
             req_sh.write_text(
                 "#!/usr/bin/env bash\nset -euo pipefail\n"
-                f'"{colab_py}" "{COLABLLM_SCRIPTS / "colab_vm.py"}" request '
-                f'--accelerator "{acc}" --shape "{shape}" --retries "{retries}" '
-                f'--backoff "{backoff}" --max-backoff 45 --backoff-mode exponential\n'
-                + (
-                    f'"{colab_py}" "{COLABLLM_SCRIPTS / "restore.py"}" -n kiln-g4 --accelerator "{acc}" --shape "{shape}" --min-vram-gib 70\n'
-                    if (COLABLLM_SCRIPTS / "restore.py").exists() else ""
-                ),
+                + req_cmd
+                + (f'"{colab_py}" "{adopt_py}"\n' if (COLABLLM_SCRIPTS / "restore.py").exists() else ""),
                 encoding="utf-8",
             )
             req_sh.chmod(0o755)
             res = _start_managed("colab_vm", [str(req_sh)], LOGS_DIR / "colab-vm.log", on_line=lambda ln: _refresh_colab_cache(force=True) if ("REQ_OK" in ln or "[restore]" in ln) else None)
             self._json(200, res)
+            return
+
+        if path == "/api/colab/request/stop":
+            self._json(200, _stop_managed("colab_vm"))
             return
 
         if path == "/api/colab/terminate":

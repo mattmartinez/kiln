@@ -499,7 +499,7 @@ let TRACE_DATA = null;
 let RAW_OPEN = false;
 let RAW_SRC = 'collect_batch';
 let STEP4_LOG = 'colab_vm'; // 'colab_vm' | 'g4_train'
-let COLAB_CFG = { acc: 'G4', ret: 25 };
+let COLAB_CFG = { acc: 'WATERFALL', ret: 25 };
 let TRAIN_CFG = { ep: 3, lr: '5e-5', ga: 4, seq: 32768 };
 let BUG_SEARCH = '';
 
@@ -631,13 +631,28 @@ function confirmColabRequest() {
   const acc = document.getElementById('g-acc').value;
   const ret = +document.getElementById('g-ret').value;
   COLAB_CFG = { acc, ret };
-  const rate = acc === 'G4' ? '~11.2 CU/hr (96 GB RTX PRO 6000)' : acc === 'H100' ? '~11.8 CU/hr (80 GB H100)' : '~5.4–11.8 CU/hr (80 GB A100)';
+  const label = acc === 'WATERFALL' ? 'Auto Waterfall (G4 96G → H100 80G → A100 80G)' : acc;
+  const rate = acc === 'WATERFALL' ? '~5.4–11.8 CU/hr depending on which 80–96 GB GPU grabs first'
+    : acc === 'G4' ? '~11.2 CU/hr (96 GB RTX PRO 6000)'
+    : acc === 'H100' ? '~11.8 CU/hr (80 GB H100)'
+    : '~5.4–11.8 CU/hr (80 GB A100 High-RAM)';
   openConfirm({
-    title: `Request Google Colab ${acc} GPU?`,
-    desc: `This will race/request a Google Colab ${acc} runtime on your authenticated Colab account (up to ${ret} retry attempts) and automatically adopt it as session "kiln-g4".`,
-    cost: `<strong>Billing:</strong> Starts Google Colab Compute Unit billing at <strong>${rate}</strong> as soon as the VM is assigned.`,
-    confirmLabel: `Yes, Request ${acc} GPU`,
+    title: `Request Google Colab GPU (${label})?`,
+    desc: `This will request a Google Colab GPU using your authenticated account (up to ${ret} rounds) and automatically adopt it as session "kiln-g4". Chunked cross-entropy lets full 32K Qwen4 BF16 LoRA fit on G4 96G, H100 80G, and A100 80G.`,
+    cost: `<strong>Billing:</strong> Starts Google Colab Compute Unit billing at <strong>${rate}</strong> once assigned.`,
+    confirmLabel: `Yes, Request GPU`,
     run: async () => { STEP4_LOG = 'colab_vm'; await apiPost('/api/colab/request', { accelerator: acc, retries: ret, confirm_billing: true }); loadStep4Log(); },
+  });
+}
+
+function confirmColabStopReq() {
+  openConfirm({
+    title: 'Stop GPU Request Race?',
+    desc: 'Cancels the active GPU retry loop (does not terminate an already-allocated VM).',
+    cost: '<strong>Effect:</strong> Stops retry requests cleanly.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Grab',
+    run: () => apiPost('/api/colab/request/stop', {}),
   });
 }
 
@@ -1254,18 +1269,20 @@ function renderTrainStep() {
             <div class="field">
               <label>GPU Tier</label>
               <select id="g-acc" onchange="COLAB_CFG.acc=this.value">
-                <option value="G4" ${COLAB_CFG.acc==='G4'?'selected':''}>G4 · RTX PRO 6000 96 GB (Recommended)</option>
-                <option value="A100" ${COLAB_CFG.acc==='A100'?'selected':''}>A100 · 80 GB High-RAM</option>
-                <option value="H100" ${COLAB_CFG.acc==='H100'?'selected':''}>H100 · 80 GB</option>
+                <option value="WATERFALL" ${COLAB_CFG.acc==='WATERFALL'?'selected':''}>Auto Waterfall: G4 (96G) → H100 (80G) → A100 (80G)</option>
+                <option value="G4" ${COLAB_CFG.acc==='G4'?'selected':''}>G4 Only · RTX PRO 6000 96 GB</option>
+                <option value="H100" ${COLAB_CFG.acc==='H100'?'selected':''}>H100 Only · 80 GB (Fastest)</option>
+                <option value="A100" ${COLAB_CFG.acc==='A100'?'selected':''}>A100 Only · 80 GB High-RAM</option>
               </select>
             </div>
             <div class="field">
-              <label>Retry Attempts (Race)</label>
+              <label>Retry Rounds</label>
               <input id="g-ret" type="number" value="${COLAB_CFG.ret}" oninput="COLAB_CFG.ret=+this.value||25" />
             </div>
           </div>
-          <div style="margin-top:14px;">
+          <div style="display:flex;gap:8px;margin-top:14px;">
             <button class="btn" onclick="confirmColabRequest()">Request Colab GPU…</button>
+            <button class="btn danger" onclick="confirmColabStopReq()">Stop Grab</button>
           </div>
         </div>
       </div>
