@@ -7,6 +7,7 @@ All notable changes to KILN are listed in this file.
 - Split documentation into `docs/colab-compute.md`, `docs/lora-pipeline.md`, `docs/reference.md`, and a concise `README.md`.
 - Applied the Diataxis, Google developer style, STE, Global English, and unslop rules across all repository docs.
 - Clarified in `README.md`, `index.html`, and **How KILN works** that standalone Google Colab compute works for any workload without the LoRA pipeline.
+- Added `skills/kiln/SKILL.md`, `scripts/check-unicode.py`, `.github/workflows/agent-security.yml`, and a **Set up with a coding agent** section in `README.md`.
 
 ## v0.2.1, 2026-12-16
 

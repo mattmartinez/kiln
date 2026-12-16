@@ -2,6 +2,8 @@
 
 Local web console for standalone Google Colab compute and an optional five-step LoRA training pipeline.
 
+[![CI](https://github.com/mattmartinez/kiln/actions/workflows/ci.yml/badge.svg)](https://github.com/mattmartinez/kiln/actions/workflows/ci.yml)
+[![Agent Security](https://github.com/mattmartinez/kiln/actions/workflows/agent-security.yml/badge.svg)](https://github.com/mattmartinez/kiln/actions/workflows/agent-security.yml)
 [![Live Interactive Demo](https://img.shields.io/badge/Live_Demo-Try_in_Browser-ff8c42?style=for-the-badge)](https://mattmartinez.github.io/kiln/)
 [![Latest Release](https://img.shields.io/github/v/release/mattmartinez/kiln?style=for-the-badge&color=2ea043)](https://github.com/mattmartinez/kiln/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
@@ -18,6 +20,19 @@ Try the [live interactive demo](https://mattmartinez.github.io/kiln/) in your br
 ## Quick start
 
 Install Python 3.10 or newer. Standalone Colab compute requires `google-colab-cli` and the ColabLLM helper scripts, not the LoRA training scripts. See [Reference](docs/reference.md) for the exact tool list.
+
+### Set up with a coding agent
+
+Before you run the prompt below, audit [`AGENTS.md`](AGENTS.md) and [`skills/kiln/SKILL.md`](skills/kiln/SKILL.md). Neither file downloads remote install scripts. On every push and pull request, the [Agent Security workflow](.github/workflows/agent-security.yml) scans `skills/` with Cisco AI Defense [`skill-scanner`](https://github.com/cisco-ai-defense/skill-scanner). That workflow also runs [`scripts/check-unicode.py`](scripts/check-unicode.py) to reject hidden Unicode characters across tracked text files.
+
+Open a new coding agent session and paste this prompt:
+
+```text
+Clone https://github.com/mattmartinez/kiln and set it up for my
+machine. Check whether google-colab-cli, ColabLLM, or optional
+LoRA pipeline tools are already installed, start KILN on
+127.0.0.1:3030, and open the console in my browser once it is done.
+```
 
 ### Download a release archive
 

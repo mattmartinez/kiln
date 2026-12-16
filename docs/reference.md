@@ -142,6 +142,9 @@ Step 2 detects the active teacher model automatically from each worker's `stdout
 | `demo.py` | Copies `index.html` into `docs/index.html`, injects the replay scripts, checks `VERSION` sync, and scans `docs/` for private text. |
 | `docs/` | GitHub Pages demo files `docs/index.html`, `docs/demo-data.js`, and `docs/demo-shim.js`, plus screenshots and guides. |
 | `VERSION` | Single-line semantic version string kept in sync with `#version` in `index.html`. |
+| `skills/kiln/SKILL.md` | Agent onboarding and safe-operation skill scanned by the Agent Security workflow. |
+| `scripts/check-unicode.py` | Scans tracked text files for invisible, bidirectional, or tag Unicode characters. |
+| `.github/workflows/agent-security.yml` | Runs `scripts/check-unicode.py` and Cisco AI Defense `skill-scanner` on every push and pull request. |
 
 ## Regenerate and verify the public demo
 
