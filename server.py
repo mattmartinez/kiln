@@ -709,9 +709,9 @@ def _launch_g4_training(cfg: dict) -> dict:
     prep_py = STATE_DIR / "g4_step1_prep.py"
     prep_py.write_text(
         "import os, subprocess, sys\n"
-        "os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '1'\n"
+        "os.environ['HF_XET_HIGH_PERFORMANCE'] = '1'\n"
         "subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', '-U', "
-        "'transformers>=5.27.1', 'safetensors', 'accelerate', 'huggingface_hub', 'sentencepiece', 'tiktoken', 'hf_transfer'])\n"
+        "'transformers>=5.27.1', 'safetensors', 'accelerate', 'huggingface_hub', 'sentencepiece', 'tiktoken', 'xgrammar'])\n"
         "import torch, transformers\n"
         "print(f'GPU: {torch.cuda.get_device_name(0)} | VRAM: {torch.cuda.get_device_properties(0).total_memory/1e9:.1f} GB | transformers={transformers.__version__}', flush=True)\n",
         encoding="utf-8",
@@ -720,7 +720,7 @@ def _launch_g4_training(cfg: dict) -> dict:
     train_exec_py.write_text(
         "import os, subprocess, sys\n"
         "env = dict(os.environ)\n"
-        "env['HF_HUB_ENABLE_HF_TRANSFER'] = '1'\n"
+        "env['HF_XET_HIGH_PERFORMANCE'] = '1'\n"
         "env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'\n"
         f"cmd = [sys.executable, '-u', '/content/train_lora.py', "
         f"'--dataset', '/content/sft_kimi_polyglot.jsonl', "
