@@ -793,14 +793,21 @@ def _launch_g4_training(cfg: dict) -> dict:
     session = (cfg.get("session") or "kiln-g4").strip()
     accelerator = str(cfg.get("accelerator") or "G4").upper()
     shape = str(cfg.get("shape") or ("hm" if accelerator == "A100" else "st"))
+    base_model_raw = str(cfg.get("base_model") or "Qwen/Qwen4-35B-A3B").strip()
+    is_inkling = "inkling" in base_model_raw.lower()
+    base_model = "thinkingmachines/Inkling-2-Mini" if is_inkling else "Qwen/Qwen4-35B-A3B"
+    local_trainer = TRAIN_DIR / ("train_lora_inkling.py" if is_inkling else "train_lora.py")
+    remote_trainer = "/content/train_lora_inkling.py" if is_inkling else "/content/train_lora.py"
+    remote_out = "/content/out-inkling" if is_inkling else "/content/out-qwen4"
     max_seq = int(cfg.get("max_seq_len") or 16384)
     epochs = int(cfg.get("epochs") or 2)
     lr = str(cfg.get("lr") or "5e-5")
     rank = int(cfg.get("rank") or 32)
-    alpha = int(cfg.get("alpha") or 32)
+    alpha = int(cfg.get("alpha") or (64 if is_inkling else 32))
     grad_accum = int(cfg.get("grad_accum") or 4)
     auto_stop = bool(cfg.get("auto_stop", True))
-    run_tag = time.strftime("qwen4-kimi31-%Y%m%d-%H%M")
+    tag_prefix = "inkling2-kimi31" if is_inkling else "qwen4-kimi31"
+    run_tag = time.strftime(f"{tag_prefix}-%Y%m%d-%H%M")
     out_local = ADAPTERS_DIR / run_tag
     out_local.mkdir(parents=True, exist_ok=True)
     log_path = LOGS_DIR / "g4-train.log"
@@ -808,12 +815,13 @@ def _launch_g4_training(cfg: dict) -> dict:
     # Write remote Python runner scripts locally so `colab exec -s <session> --timeout 0 -f <file>` works reliably
     prep_py = STATE_DIR / "g4_step1_prep.py"
     prep_py.write_text(
-        "import os, subprocess, sys\n"
+        "import os, shutil, subprocess, sys\n"
         "os.environ['HF_XET_HIGH_PERFORMANCE'] = '1'\n"
         "subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', '-U', "
         "'transformers>=5.27.1', 'safetensors', 'accelerate', 'huggingface_hub', 'sentencepiece', 'tiktoken', 'xgrammar'])\n"
+        "free_gb = shutil.disk_usage('/content').free / (1024**3)\n"
         "import torch, transformers\n"
-        "print(f'GPU: {torch.cuda.get_device_name(0)} | VRAM: {torch.cuda.get_device_properties(0).total_memory/1e9:.1f} GB | transformers={transformers.__version__}', flush=True)\n",
+        "print(f'GPU: {torch.cuda.get_device_name(0)} | VRAM: {torch.cuda.get_device_properties(0).total_memory/1e9:.1f} GB | disk_free={free_gb:.1f} GB | transformers={transformers.__version__}', flush=True)\n",
         encoding="utf-8",
     )
     train_exec_py = STATE_DIR / "g4_step3_train.py"
@@ -822,9 +830,10 @@ def _launch_g4_training(cfg: dict) -> dict:
         "env = dict(os.environ)\n"
         "env['HF_XET_HIGH_PERFORMANCE'] = '1'\n"
         "env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'\n"
-        f"cmd = [sys.executable, '-u', '/content/train_lora.py', "
+        f"cmd = [sys.executable, '-u', {remote_trainer!r}, "
+        f"'--base-model', {base_model!r}, "
         f"'--dataset', '/content/sft_kimi_polyglot.jsonl', "
-        f"'--output-dir', '/content/out', "
+        f"'--output-dir', {remote_out!r}, "
         f"'--max-seq-len', '{max_seq}', "
         f"'--epochs', '{epochs}', "
         f"'--lr', '{lr}', "
@@ -872,15 +881,16 @@ echo "=== [0/5] Adopting / verifying Colab {accelerator} session ($SESSION) ==="
 {adopt_block}
 echo "=== [1/5] Installing transformers/safetensors/accelerate on Colab {accelerator} ==="
 "$COLAB" exec -s "$SESSION" --timeout 0 -f "{prep_py}"
-echo "=== [2/5] Uploading train_lora.py + sft_kimi_polyglot.jsonl ==="
-"$COLAB" upload -s "$SESSION" "{TRAIN_DIR / 'train_lora.py'}" /content/train_lora.py
+echo "=== [2/5] Uploading {local_trainer.name} + sft_kimi_polyglot.jsonl ==="
+"$COLAB" upload -s "$SESSION" "{local_trainer}" {remote_trainer}
 "$COLAB" upload -s "$SESSION" "{SFT_JSONL_PATH}" /content/sft_kimi_polyglot.jsonl
-echo "=== [3/5] Running BF16 LoRA training (r={rank}, alpha={alpha}, max_seq={max_seq}, epochs={epochs}, lr={lr}, ga={grad_accum}) ==="
+echo "=== [3/5] Running BF16 LoRA training ({base_model} | r={rank}, alpha={alpha}, max_seq={max_seq}, epochs={epochs}, lr={lr}, ga={grad_accum}) ==="
 "$COLAB" exec -s "$SESSION" --timeout 0 -f "{train_exec_py}"
 echo "=== [4/5] Downloading finished adapter_bf16.safetensors + PEFT files ==="
-"$COLAB" download -s "$SESSION" /content/out/adapter_bf16.safetensors "{out_local / 'adapter_bf16.safetensors'}"
-"$COLAB" download -s "$SESSION" /content/out/adapter_model.safetensors "{out_local / 'adapter_model.safetensors'}"
-"$COLAB" download -s "$SESSION" /content/out/adapter_config.json "{out_local / 'adapter_config.json'}"
+"$COLAB" download -s "$SESSION" {remote_out}/adapter_bf16.safetensors "{out_local / 'adapter_bf16.safetensors'}"
+"$COLAB" download -s "$SESSION" {remote_out}/adapter_model.safetensors "{out_local / 'adapter_model.safetensors'}"
+"$COLAB" download -s "$SESSION" {remote_out}/adapter_config.json "{out_local / 'adapter_config.json'}"
+"$COLAB" download -s "$SESSION" {remote_out}/epoch_1/adapter_bf16.safetensors "{out_local / 'epoch1_adapter_bf16.safetensors'}" || true
 echo "ADAPTER_READY {out_local / 'adapter_bf16.safetensors'}"
 {"echo '=== [5/5] Auto-stopping Colab session to halt billing ==='; \"$COLAB\" stop -s \"$SESSION\"" if auto_stop else "echo '=== [5/5] Keeping Colab VM alive (auto_stop=false) ==='"}
 echo "=== G4 FOUNDRY JOB COMPLETE ==="
@@ -892,6 +902,8 @@ echo "=== G4 FOUNDRY JOB COMPLETE ==="
     with TRAIN_METRICS_LOCK:
         TRAIN_METRICS.update({
             "status": "running",
+            "base_model": base_model,
+            "ram_ple_gb": 0.0 if is_inkling else 41.0,
             "dataset": str(SFT_JSONL_PATH),
             "started_at": time.time(),
             "points": [],

@@ -515,7 +515,7 @@ let RAW_OPEN = false;
 let RAW_SRC = 'collect_batch';
 let STEP4_LOG = 'colab_vm'; // 'colab_vm' | 'g4_train'
 let COLAB_CFG = { acc: 'WATERFALL', ret: 25 };
-let TRAIN_CFG = { ep: 3, lr: '5e-5', ga: 4, seq: 16384 };
+let TRAIN_CFG = { base: 'Qwen/Qwen4-35B-A3B', ep: 2, lr: '5e-5', ga: 4, seq: 16384, autoStop: true };
 let BUG_SEARCH = '';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -698,18 +698,21 @@ function confirmColabTerminate() {
 }
 
 function confirmTrainStart() {
+  const base = document.getElementById('t-base').value;
   const ep = +document.getElementById('t-ep').value;
   const lr = document.getElementById('t-lr').value;
   const ga = +document.getElementById('t-ga').value;
   const seq = +document.getElementById('t-seq').value;
-  TRAIN_CFG = { ep, lr, ga, seq };
+  const autoStop = document.getElementById('t-autostop').checked;
+  TRAIN_CFG = { base, ep, lr, ga, seq, autoStop };
   const n = STATE ? STATE.curate.exported_count : 0;
+  const isInk = base.toLowerCase().includes('inkling');
   openConfirm({
-    title: `Start BF16 LoRA Training on Colab G4?`,
-    desc: `This will upload your ${n} packed lessons to the active Colab GPU, load Qwen/Qwen4-35B-A3B BF16 (with 41 GB PLE in CPU RAM), train for ${ep} epochs (LR ${lr}, grad accum ${ga}, max seq ${seq.toLocaleString()}), download the finished LoRA adapter locally, and auto-stop the VM.`,
-    cost: `<strong>Billing:</strong> Runs on your active Google Colab GPU (~11.2 CU/hr for G4; typically ~1.5–3 hrs = ~17–34 CU).`,
+    title: `Start ${isInk ? 'Inkling 2 Mini' : 'Qwen4-35B-A3B'} BF16 LoRA Training?`,
+    desc: `This will upload your ${n} packed Kimi lessons to the active Colab GPU, load ${base} BF16 (${isInk ? 'all-GPU ~52 GB, 96 attention modules, r=32 α=64' : '41 GB PLE in CPU RAM, 250 modules, r=32 α=32'}), train for ${ep} epochs (LR ${lr}, grad accum ${ga}, max seq ${seq.toLocaleString()}), download the finished LoRA adapter locally, and ${autoStop ? 'auto-stop the VM' : 'keep the VM alive for another run'}.`,
+    cost: `<strong>Billing:</strong> Runs on your active Google Colab GPU (~11.2 CU/hr for G4; typically ${isInk ? '~25–35 min = ~5–7 CU' : '~45–55 min = ~9–11 CU'}).`,
     confirmLabel: 'Yes, Start G4 Training',
-    run: async () => { STEP4_LOG = 'g4_train'; await apiPost('/api/train/start', { epochs: ep, lr, grad_accum: ga, max_seq_len: seq, confirm_billing: true }); loadStep4Log(); },
+    run: async () => { STEP4_LOG = 'g4_train'; await apiPost('/api/train/start', { base_model: base, epochs: ep, lr, grad_accum: ga, max_seq_len: seq, auto_stop: autoStop, confirm_billing: true }); loadStep4Log(); },
   });
 }
 
@@ -1408,11 +1411,18 @@ function renderTrainStep() {
       <div class="card">
         <div class="card-hd">
           <span>2. Launch BF16 LoRA Training</span>
-          <span class="sub">Base: Qwen/Qwen4-35B-A3B</span>
+          <span class="sub">Base: ${esc(TRAIN_CFG.base)}</span>
         </div>
         <div class="card-bd">
-          <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">
-            Dataset: <strong style="color:var(--text);">${s.curate.exported_count} packed lessons</strong> (${fmtK(s.curate.total_tokens)} tokens) · Rank <strong style="color:var(--text);">r=32, α=32</strong> (250 modules) · Max Seq <strong style="color:var(--text);">${Number(TRAIN_CFG.seq||16384).toLocaleString()}</strong>
+          <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">
+            Dataset: <strong style="color:var(--text);">${s.curate.exported_count} packed lessons</strong> (${fmtK(s.curate.total_tokens)} tokens) · ${TRAIN_CFG.base.toLowerCase().includes('inkling') ? 'Rank <strong style="color:var(--text);">r=32, α=64</strong> (96 attn modules · all-GPU)' : 'Rank <strong style="color:var(--text);">r=32, α=32</strong> (250 modules · PLE in RAM)'} · Max Seq <strong style="color:var(--text);">${Number(TRAIN_CFG.seq||16384).toLocaleString()}</strong>
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label>Student Base Model</label>
+            <select id="t-base" onchange="TRAIN_CFG.base=this.value; renderStage();">
+              <option value="Qwen/Qwen4-35B-A3B" ${TRAIN_CFG.base==='Qwen/Qwen4-35B-A3B'?'selected':''}>Qwen/Qwen4-35B-A3B (35B MoE · 250 modules · 41 GB PLE in RAM)</option>
+              <option value="thinkingmachines/Inkling-2-Mini" ${TRAIN_CFG.base==='thinkingmachines/Inkling-2-Mini'?'selected':''}>thinkingmachines/Inkling-2-Mini (26B Looped MoE · 96 attn modules · All-GPU)</option>
+            </select>
           </div>
           <div class="form-grid">
             <div class="field"><label>Epochs</label><input id="t-ep" type="number" value="${TRAIN_CFG.ep}" oninput="TRAIN_CFG.ep=+this.value||2" /></div>
@@ -1420,7 +1430,11 @@ function renderTrainStep() {
             <div class="field"><label>Grad Accum</label><input id="t-ga" type="number" value="${TRAIN_CFG.ga}" oninput="TRAIN_CFG.ga=+this.value||4" /></div>
             <div class="field"><label>Max Context</label><input id="t-seq" type="number" value="${TRAIN_CFG.seq}" oninput="TRAIN_CFG.seq=+this.value||16384" /></div>
           </div>
-          <div style="display:flex;gap:8px;margin-top:14px;">
+          <label style="display:flex;align-items:center;gap:7px;margin-top:10px;font-size:12.5px;color:var(--muted);cursor:pointer;">
+            <input type="checkbox" id="t-autostop" ${TRAIN_CFG.autoStop !== false ? 'checked' : ''} onchange="TRAIN_CFG.autoStop=this.checked" />
+            <span>Auto-stop Colab VM when finished (uncheck to chain another model)</span>
+          </label>
+          <div style="display:flex;gap:8px;margin-top:12px;">
             <button class="btn" onclick="confirmTrainStart()">Start G4 Training Run…</button>
             <button class="btn danger" onclick="confirmTrainStop()">Stop</button>
           </div>
@@ -1449,7 +1463,7 @@ function renderTrainStep() {
         <div style="font-size:11.5px;color:var(--muted);">Remote GPU Utilization &amp; Memory</div>
         <div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;">${tr.vram_peak_gb ? `${tr.vram_peak_gb.toFixed(1)} / ${(tr.vram_total_gb||95).toFixed(0)} GB` : '--'}</div>
         <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px;">
-          GPU <strong>${tr.gpu_util||0}%</strong> · <strong>${tr.gpu_temp||0}°C</strong> · PLE 41 GB in CPU RAM
+          GPU <strong>${tr.gpu_util||0}%</strong> · <strong>${tr.gpu_temp||0}°C</strong> · ${tr.ram_ple_gb === 0 ? 'All-GPU BF16 (0 CPU offload)' : 'PLE 41 GB in CPU RAM'}
         </div>
       </div></div>
     </div>
