@@ -2,6 +2,12 @@
 
 All notable changes to **KILN** are documented in this file.
 
+## [Unreleased]
+
+- Requesting Colab hardware now renders the attempt log newest-first with a round progress bar, tier index (`1/3`), and explicit HTTP `503`/`429` reasons so refreshes immediately show the active attempt without scrolling.
+- **Stop VM when finished** in Step 4 defaults to unchecked (`auto_stop: false`) so multi-student runs can reuse the same VM while the 10-minute idle shutdown timer guards against forgotten VMs.
+- Updated `README.md` with walkthrough screenshots covering Colab compute, Find Bugs, Record Teacher Traces, and Train Setup.
+
 ## [v0.2.0] — 2026-12-16
 
 - Request standalone Colab hardware or serve a compatible model without a training dataset. Compare memory and hourly rates, follow active requests in a two-column console with live tier/attempt telemetry and an always-open idle shutdown panel, and release individual VMs. Idle settings and the last training result survive a restart.

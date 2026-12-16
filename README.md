@@ -18,9 +18,11 @@ KILN is a local Python stdlib console (`127.0.0.1:3030`) for Colab compute and L
 
 Open **Request GPU** from any stage. Compare memory and estimated compute units per hour. Colab checks capacity on request, not while browsing. No training data is required.
 
-- **GPU only** (default): choose a device, review the number of rounds and confirm. Follow the request here. After setup, use the `kiln-g4` session in the runner's Colab CLI. **Stop request** cancels retries; **Release VM** ends billing after shutdown.
+- **GPU only** (default): choose a device, review the number of rounds and confirm. Active requests open a two-column monitor with a round progress bar, live tier/round/status/billing strip, newest-first attempt log (surfacing `HTTP 503` / `429` reasons without scrolling), and an always-open **Automatic idle shutdown** panel. After setup, use the `kiln-g4` session in the runner's Colab CLI. **Stop request** cancels retries; **Release VM** ends billing after shutdown.
 - **Model SKUs**: search the full catalog by model, format or SKU, or filter by hardware. Compare context, hourly rate and verification status. Choosing a row fills in the device and model without starting a request.
 - **Run a model**: choose a specific device and a compatible model. Review its verification status, context and estimated startup time. Confirm to serve it through ColabLLM, not to train it. With one compatible VM already assigned, **Load model** targets that machine. Open `http://127.0.0.1:3020/` on the runner for chat. **Stop model & VM** releases the machine.
+
+![KILN Colab compute live waterfall GPU request with round progress, newest-first attempt log and always-open idle shutdown controls](docs/preview-compute.png)
 
 ## 5-Step Factory Floor
 
@@ -29,11 +31,25 @@ Open **Request GPU** from any stage. Compare memory and estimated compute units 
 3. **Step 3 · Pack Dataset** — Exports verified `2/2` trajectories into clean chat/tool JSONL, verifies `0` eval-set leakage, and lets you inspect exact trained vs. masked context turns.
 4. **Step 4 · Train LoRA (Colab GPU)** — Replaces manual Colab CLI/notebook juggling:
    - Use **Choose training GPU** for Auto or choose G4, H100 or A100 High-RAM. After assignment, choose a student in **Train** and **Start training** separately.
-   - Live compute unit (`CU`) balance, active VM rate and configurable idle shutdown.
+   - Live compute unit (`CU`) balance, active VM rate and an always-open configurable idle shutdown panel (default `10 min`).
    - **Auto Waterfall GPU Grabber** (`G4 96G` → `H100 80G` → `A100 80G High-RAM`) with explicit confirmation modals before every billing action.
    - **Multi-Model Training:** Supports **Qwen/Qwen4-35B-A3B** (`250` modules / `500` BF16 tensors, `41 GB` PLE pinned to CPU RAM, `16,384` overlapping windows) and **thinkingmachines/Inkling-2-Mini** (`96` attention modules / `192` BF16 tensors, all-GPU BF16).
-   - **Live GPU Telemetry Strip & Plain-English Controls:** Inline explanations for Student model, epochs, gradient accumulation, overlapping training windows, learning rate (with live decimal readout), and automatic VM shutdown; streams per-micro-step `tok/s`, VRAM, GPU util `%`, GPU temp `°C`, clickable `MICRO` traces, and live SVG loss curve.
+   - **Always-Open Plain-English Controls & Live Telemetry:** Inline explanations for Student model, epochs, gradient accumulation, overlapping training windows, learning rate (with live decimal readout such as `5e-5 = 0.00005`), and **Reset defaults**. **Stop VM when finished** defaults to **off** so you can chain multiple students (such as Qwen4 then Inkling) on the same VM while the 10-minute idle timer guards against forgotten VMs. Streams per-micro-step `tok/s`, VRAM, GPU util `%`, GPU temp `°C`, clickable `MICRO` traces, and a live SVG loss curve.
 5. **Step 5 · Patch & Exam (`swe26`)** — Tracks downloaded adapters, local quantization patching, and head-to-head scores on strictly locked-out post-cutoff bugs.
+
+### Screenshots
+
+**Step 1 · Find Bugs** — Two-column verified bug pool with clickable GitHub PR links, language/repository bar filters, and local CPU/RAM/disk harvest instructions:
+
+![KILN Step 1 Find Bugs showing clickable GitHub PR links and language/repository filters](docs/preview-harvest.png)
+
+**Step 2 · Record Teacher Traces** — Live worker cards identifying the active teacher model, reasoning effort, phase, turns, tokens, and spend alongside recorded attempts:
+
+![KILN Step 2 Record Teacher Traces showing worker cards and recorded attempts](docs/preview-record.png)
+
+**Step 4 · Train Setup** — Always-open student selector and training parameters with plain-English explanations, live decimal learning-rate readout, and multi-student-safe shutdown default:
+
+![KILN Step 4 Train Setup showing always-open training parameters and plain-English hints](docs/preview-train-setup.png)
 
 ---
 

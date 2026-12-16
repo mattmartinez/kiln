@@ -162,12 +162,15 @@ label.device:hover{background:var(--lift)}
 #model-info,#policy,#rate-note{font-size:13px}
 #g-ret{width:8ch;margin:0}
 #session-list .split{border-top:1px solid var(--hair)}
-#request-log .event:last-child{background:var(--orange-fill);color:var(--text)}
+#request-log .event:first-child{background:var(--orange-fill);color:var(--text);box-shadow:inset 2px 0 var(--ember)}
+.req-progress{height:3px;background:var(--border)}
+.req-progress>div{height:100%;background:var(--ember);transition:width .25s ease}
 .req-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));border-bottom:1px solid var(--border);background:var(--card)}
 .req-metrics>div{padding:10px 12px;border-right:1px solid var(--hair)}
 .req-metrics>div:last-child{border-right:0}
 .req-metrics strong{display:block;font-size:13px;margin-top:4px;font-weight:700}
 .req-metrics>div:first-child strong{color:var(--ember)}
+.req-log-head{padding:6px 12px;border-bottom:1px solid var(--hair);background:var(--surface)}
 #idle-panel,#request-guide{border-top:1px solid var(--hair)}
 .idle-row{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
 #idle-form .fields{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
@@ -671,13 +674,15 @@ label.device .num:last-child{grid-column:-2}
     <div class="compute-live stack">
       <div class="panel" id="request-activity" hidden>
         <div class="split pad"><h2 id="request-title">GPU request</h2><span id="request-age" class="muted"></span></div>
+        <div class="req-progress" id="request-progress" hidden role="progressbar" aria-label="Request rounds" aria-valuemin="0"><div></div></div>
         <div class="req-metrics" id="request-summary" hidden>
           <div><span class="eyebrow">Current tier</span><strong id="req-tier">—</strong></div>
-          <div><span class="eyebrow">Attempt</span><strong id="req-attempt">—</strong></div>
+          <div><span class="eyebrow">Round</span><strong id="req-attempt">—</strong></div>
           <div><span class="eyebrow">Last response</span><strong id="req-last">Waiting…</strong></div>
           <div><span class="eyebrow">Billing</span><strong id="req-billing">Not started</strong></div>
         </div>
-        <div id="request-log" tabindex="0" class="log" aria-label="Request events"></div>
+        <div class="split req-log-head"><span class="eyebrow">Attempt log</span><span class="small">Newest first</span></div>
+        <div id="request-log" tabindex="0" class="log" aria-label="Request events, newest first"></div>
       </div>
       <div class="panel" id="colab-controls">
         <div class="split pad"><div><h2>Colab account</h2><p id="vms"></p><p id="balance"></p></div><div class="row"><button id="refresh">Refresh Colab</button><button id="terminate" class="danger">Terminate all VMs</button></div></div>
@@ -987,7 +992,7 @@ function traceButton(id, name=shortId(id), {run='',model=''}={}) {
 function fields(form, specs) {
   $(form+'-form').querySelector('.fields').innerHTML=specs.map(([id,name,value,type='number',max])=>{
     const control=Array.isArray(value)?`<select id="${id}">${value.map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select>`:
-      `<input id="${id}" type="${type}" ${type==='checkbox'?'checked':'required'} value="${value}" ${type==='number'?`min="1" max="${max}"`:''}>`;
+      `<input id="${id}" type="${type}" ${type==='checkbox'?(value?'checked':''):'required'} value="${value}" ${type==='number'?`min="1" max="${max}"`:''}>`;
     return type==='checkbox'?`<label for="${id}">${control}<span>${name}</span></label>`:`<label for="${id}">${name}${control}</label>`;
   }).join('');
   $(form+'-form').onsubmit=e=>{e.preventDefault(); request(form);};
@@ -1014,14 +1019,14 @@ fields('collect',[['c-model','Teacher',[['kimi-k3.1-pro','Kimi K3.1 Pro'],['deep
 $('c-run').pattern='[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}';
 $('c-run').title='Start with a letter or number. Use letters, numbers, dots, hyphens and underscores.';
 fields('idle',[['wd-en','Stop idle VMs',1,'checkbox'],['wd-min','Idle minutes',10,'number',240]]);
-fields('train',[['t-base','Student model',Object.entries(models).map(([k,v])=>[k,v.name])],['t-ep','Epochs (full passes)',2,'number',100],['t-ga','Gradient accumulation',4,'number',1024],['t-seq','Training window (tokens)',16384,'number',131072],['t-lr','Learning rate','5e-5','text'],['t-autostop','Stop VM when finished',1,'checkbox']]);
+fields('train',[['t-base','Student model',Object.entries(models).map(([k,v])=>[k,v.name])],['t-ep','Epochs (full passes)',2,'number',100],['t-ga','Gradient accumulation',4,'number',1024],['t-seq','Training window (tokens)',16384,'number',131072],['t-lr','Learning rate','5e-5','text'],['t-autostop','Stop VM when finished',0,'checkbox']]);
 $('train-form').querySelector('.row').prepend($('t-base').parentElement);
 describeFields({
   't-ep':'How many full passes training makes through all packed lessons. 1–2 passes is typical; more passes take longer and can make the model memorize training bugs instead of generalizing.',
   't-ga':'How many training chunks to average before making one weight update (one step). Gives the steadier updates of a larger batch without using extra GPU memory.',
   't-seq':'Max tokens processed at once during training — not the model’s chat limit. Training uses far more GPU memory per token than chat, so smaller windows prevent out-of-memory crashes. Longer lessons are split into overlapping chunks, not dropped. Use 8,192 for Qwen4 on 80 GB GPUs.',
   't-lr':'How big each weight nudge is. Scientific notation (like 5e-5 = 0.00005) keeps tiny decimals short — LoRA needs small steps so the model doesn’t forget existing skills. Typical range: 2e-5 (0.00002) to 1e-4 (0.0001). Too high spikes loss; too low barely learns.',
-  't-autostop':'Recommended. Downloads the finished adapter to this machine, then releases the Colab VM so compute-unit billing stops. Uncheck to keep the VM running (and billing) for another job. Stopping early or a failed run does not auto-stop — release the VM or use the idle limit in Colab compute.'
+  't-autostop':'Off by default so you can chain another student (for example Qwen4 then Inkling) on the same VM while the idle shutdown limit guards against forgotten VMs. Check to download the finished adapter and immediately release the Colab VM when this run completes. Stopping early or a failed run does not auto-stop.'
 });
 const lrPlain=document.createElement('strong');
 $('t-lr-hint').prepend(lrPlain,' ');
@@ -1052,7 +1057,7 @@ $('t-base').onchange=e=>{
 $('t-lr').oninput=syncLearningRate;
 $('t-reset').onclick=()=>{
   setModel($('t-base').value);
-  $('t-autostop').checked=true;
+  $('t-autostop').checked=false;
   render();
 };
 function confirmAction(title,effect,cost,path,body={},danger=false) {
@@ -1141,12 +1146,19 @@ function logRow(line,raw) {
       const payload=line.slice(line.indexOf(' ')+1);
       const info=JSON.parse(payload.endsWith('}')?payload:payload.replace(/,\s*"error":.*/, '}'));
       const round=info.max_attempts?`${info.attempt}/${info.max_attempts}`:info.attempt;
-      tag=line.startsWith('REQ_WAIT')?'RETRY':line.startsWith('REQ_OK')?'ALLOCATED':`TRY ${round}`;
-      cls=tag==='ALLOCATED'?'good':'warn';
-      const reason=/no free capacity/i.test(line)?'No free capacity':tag==='RETRY'?'Colab request failed':'';
-      message=esc([info.accelerator,reason,info.delay_s && `Retry after ${info.delay_s}s`,info.endpoint].filter(Boolean).join(' · '));
-      if(info.attempt)row.attempt=`${info.accelerator} · Attempt ${info.attempt}${info.max_attempts?' of '+info.max_attempts:''}`;
-      row.req={tier:info.accelerator||'',round:round?String(round):'',last:tag==='ALLOCATED'?'Assigned':tag==='RETRY'?[reason,info.delay_s&&`retry ${info.delay_s}s`].filter(Boolean).join(' · '):'Checking capacity…'};
+      const isWait=line.startsWith('REQ_WAIT'), isOk=line.startsWith('REQ_OK');
+      tag=isWait?(round?`RETRY ${round}`:'RETRY'):isOk?'ALLOCATED':(round?`TRY ${round}`:'TRY');
+      cls=isOk?'good':'warn';
+      const reason=/503|service unavailable/i.test(line)?'Colab 503 (no capacity)':/429|rate limit|quota/i.test(line)?'Rate limited (429)':/no free capacity/i.test(line)?'No free capacity':isWait?'Colab request failed':'';
+      const tierName=info.accelerator?(info.shape==='hm'?`${info.accelerator} High-RAM`:info.accelerator):'';
+      message=esc([tierName,reason,info.delay_s && `Retry after ${info.delay_s}s`,info.endpoint].filter(Boolean).join(' · '));
+      if(info.attempt)row.attempt=`${tierName||info.accelerator} · Round ${info.attempt}${info.max_attempts?' of '+info.max_attempts:''}`;
+      row.req={
+        tier:tierName + (info.target_total>1 && info.target_idx!=null ? ` · ${info.target_idx+1}/${info.target_total}` : ''),
+        attempt:info.attempt||0, max:info.max_attempts||0,
+        round:info.max_attempts?`${info.attempt} / ${info.max_attempts}`:(info.attempt?String(info.attempt):''),
+        last:isOk?'Assigned':isWait?[reason.replace(' (no capacity)',''),info.delay_s&&`retry ${info.delay_s}s`].filter(Boolean).join(' · '):'Checking capacity…'
+      };
     } catch {tag='GPU';message='Incomplete request event. See raw logs.';}
   } else if (/^\[(restore|kiln)\]/.test(line)) { tag='SESSION';cls='good'; }
   else if (/error|fail|traceback|stopped|cancelled/i.test(line)) {tag='CHECK';cls='danger';}
@@ -1161,26 +1173,61 @@ async function loadLogs(id,source) {
     if (box.token!==token) return;
     const tail=lines.slice(-90);
     if (!tail.length) tail.push(source==='colab_vm' && state.managed.colab_vm?.running?'Requesting GPU…':'No recorded events yet.');
+    const newestFirst=!raw && id==='request-log';
     if (box.source!==source) {box.replaceChildren();box.source=source;}
     // Do not rotate a target out from under a keyboard or pointer user.
     if (!raw && box.querySelector('button:is(:focus,:hover)')) return;
-    const follow=box.scrollHeight-box.scrollTop-box.clientHeight<12 && !box.contains(document.activeElement) && !box.matches(':hover');
-    // Reuse the overlapping tail, including focused links, when the log rolls over.
-    let keep=Math.min(box.children.length,tail.length);
-    while (keep && box.children[box.children.length-keep].line!==tail[0]) keep--;
-    while (box.children.length>keep) box.firstChild.remove();
-    let i=0;
-    while (i<keep && box.children[i].line===tail[i]) i++;
-    while (box.children.length>i) box.lastChild.remove();
-    for (;i<tail.length;i++) box.append(logRow(tail[i],raw));
+    if (newestFirst) {
+      const ordered=tail.slice().reverse();
+      let added=-1;
+      if (box.children.length) {
+        for (let k=0;k<ordered.length;k++) {
+          let ok=true;
+          for (let j=0;j<Math.min(4,ordered.length-k,box.children.length);j++) {
+            if (ordered[k+j]!==box.children[j].line) { ok=false; break; }
+          }
+          if (ok) { added=k; break; }
+        }
+      }
+      if (added===0 && box.children.length===ordered.length) {
+        // No new lines; keep current DOM and scroll position untouched.
+      } else if (added>=0) {
+        const prevHeight=box.scrollHeight;
+        for (let k=added-1;k>=0;k--) box.prepend(logRow(ordered[k],raw));
+        while (box.children.length>ordered.length) box.lastChild.remove();
+        if (added>0 && box.scrollTop>0) box.scrollTop+=box.scrollHeight-prevHeight;
+      } else {
+        box.replaceChildren(...ordered.map(ln=>logRow(ln,raw)));
+        box.scrollTop=0;
+      }
+    } else {
+      const fresh=!box.children.length;
+      const follow=fresh || (box.scrollHeight-box.scrollTop-box.clientHeight<12 && !box.contains(document.activeElement) && !box.matches(':hover'));
+      // Reuse the overlapping tail, including focused links, when the log rolls over.
+      let keep=Math.min(box.children.length,tail.length);
+      while (keep && box.children[box.children.length-keep].line!==tail[0]) keep--;
+      while (box.children.length>keep) box.firstChild.remove();
+      let i=0;
+      while (i<keep && box.children[i].line===tail[i]) i++;
+      while (box.children.length>i) box.lastChild.remove();
+      for (;i<tail.length;i++) box.append(logRow(tail[i],raw));
+      if (follow) box.scrollTop=box.scrollHeight;
+    }
     if(!raw && source==='colab_vm') {
-      const latest=Array.from(box.children).reverse().find(row=>row.req);
-      if(state.managed.colab_vm?.running) text('request-title',Array.from(box.children).reverse().find(row=>row.attempt)?.attempt || 'GPU request log');
+      const rows=Array.from(box.children), scan=newestFirst?rows:rows.slice().reverse();
+      const latest=scan.find(row=>row.req);
+      if(state.managed.colab_vm?.running) text('request-title',scan.find(row=>row.attempt)?.attempt || 'GPU request log');
       text('req-tier',latest?.req.tier || 'Waiting');
       text('req-attempt',latest?.req.round || '—');
       text('req-last',latest?.req.last || 'Waiting for Colab…');
+      const bar=$('request-progress'), hasProg=!!(latest?.req.attempt && latest?.req.max);
+      show('request-progress',hasProg && (state.managed.colab_vm?.running || demo?.kind==='waterfall'));
+      if(hasProg){
+        bar.setAttribute('aria-valuemax',latest.req.max);
+        bar.setAttribute('aria-valuenow',latest.req.attempt);
+        bar.firstElementChild.style.width=Math.min(100,100*latest.req.attempt/latest.req.max)+'%';
+      }
     }
-    if (follow) box.scrollTop=box.scrollHeight;
   } catch { if(token===box.token) text(id,'Log unavailable. Retrying…'); }
 }
 
