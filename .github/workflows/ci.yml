@@ -18,7 +18,7 @@ jobs:
         with:
           node-version: "22"
       - name: Syntax-check Python backend
-        run: python3 -m py_compile server.py
+        run: python3 -m py_compile server.py request_gpu.py
       - name: Syntax-check inline JS (index.html & docs/index.html) and demo shim
         run: |
           node --check docs/demo-shim.js
@@ -35,10 +35,5 @@ jobs:
               subprocess.check_call(["node", "--check", tmp])
               print(f"OK: {p}")
           PY
-      - name: Verify demo bundle has no private paths or tokens
-        run: |
-          if grep -rnE "/home/bluehelix|sk-ant-|sk-or-|gho_|ghp_|BEGIN PRIVATE" docs/; then
-            echo "Private path or token detected in docs/!"
-            exit 1
-          fi
-          echo "OK: docs/ privacy check clean"
+      - name: Verify demo synchronization, trace coverage and privacy
+        run: python3 demo.py --check

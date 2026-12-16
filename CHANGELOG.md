@@ -2,6 +2,17 @@
 
 All notable changes to **KILN** are documented in this file.
 
+## [v0.2.0] — 2026-12-16
+
+- Request standalone Colab hardware or serve a compatible model without a training dataset. Compare memory and hourly rates, follow active requests in a two-column console with live tier/attempt telemetry and an always-open idle shutdown panel, and release individual VMs. Idle settings and the last training result survive a restart.
+- Browse all model SKUs before selecting hardware, then choose a compatible model and device together.
+- Record identifies each teacher from worker messages, shows current activity and keeps traces for different teachers on the same bug separate.
+- Find bugs links to original GitHub PRs, filters by language and repository, and explains local resource use and harvest settings.
+- Train keeps its parameter and automatic shutdown section open and explains the student model, epochs, gradient accumulation, overlapping training windows, scientific-notation learning rate and automatic VM shutdown beside the controls, with a reset-to-defaults action.
+- Follow a run from the five-stage workspace. Inspect a lesson, zoom in on loss readings or change settings without losing your place during updates.
+- Replay teacher work, GPU requests and both training runs without billing. Link to a stage or trace and share a result image.
+- See missing local tools before starting a job. Local actions require a same-origin JSON request and explicit confirmation for billing and VM termination.
+
 ## [v0.1.0] — 2026-12-15
 
 ### Added

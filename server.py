@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import argparse
 import glob
+import http.client
 import http.server
 import json
+import math
 import os
 import pathlib
 import re
+import shlex
 import shutil
 import signal
 import socketserver
@@ -48,7 +51,141 @@ MANIFEST_PATH = TRAIN_DIR / "train_manifest.json"
 TRAIN_RESULTS_PATH = TRAIN_DIR / "train_results.jsonl"
 SWE26_RESULTS_PATH = SWE26_DIR / "results.jsonl"
 SWE26_MANIFEST_PATH = SWE26_DIR / "manifest.json"
-SFT_JSONL_PATH = TRAIN_DIR / "sft_kimi_polyglot.jsonl"
+SFT_JSONL_PATH = pathlib.Path(
+    os.environ.get("KILN_SFT_JSONL", str(TRAIN_DIR / "sft_kimi_polyglot.jsonl"))
+).expanduser()
+EXPORT_MODEL_FILTER = os.environ.get("KILN_MODEL_FILTER", "kimi-k3.1-pro")
+TEACHER_TAG = os.environ.get("KILN_TEACHER_TAG") or (
+    "fable52" if "fable" in SFT_JSONL_PATH.name.lower() else "kimi31"
+)
+
+COMPUTE_LOCK = threading.Lock()
+TRAIN_HISTORY = STATE_DIR / "last-training.json"
+IDLE_SETTINGS = STATE_DIR / "idle-settings.json"
+# CLI targets, not a claim of current capacity. Rates come from ColabLLM.
+DEVICES = {
+    "T4:st": 16, "T4:hm": 16, "L4:st": 24, "A100:st": 40,
+    "A100:hm": 80, "G4:st": 96, "H100:st": 80, "V5E1:st": 16, "V6E1:st": 32,
+}
+TRAIN_DEVICES = ("G4:st", "H100:st", "A100:hm")
+
+
+def _model_control(action: str, payload: dict | None = None) -> dict:
+    conn = http.client.HTTPConnection("127.0.0.1", 3020, timeout=20 if payload else 2)
+    try:
+        conn.request("GET" if payload is None else "POST", "/control/" + action,
+                     None if payload is None else json.dumps(payload), {"Content-Type": "application/json"})
+        return json.load(conn.getresponse())
+    except (OSError, http.client.HTTPException, ValueError):
+        return {}
+    finally:
+        conn.close()
+
+
+def _compute_state() -> dict:
+    # Never proxy raw controller state: it contains keys, tunnel addresses and logs.
+    s = _model_control("status")
+    rates = s.get("vm_cu_rates", {})
+    devices = [{"id": key, "memory": gb, "rate": rates.get(key, {}).get("cu_per_hour"),
+                "train": key in TRAIN_DEVICES} for key, gb in DEVICES.items()]
+    recipes = []
+    for r in s.get("recipes", []):
+        device = f"{r['accelerator']}:{r['shape']}"
+        if r.get("runnable") and device in DEVICES:
+            recipes.append({"id": r["id"], "device": device, "model": r["model"], "short": r["short"],
+                            "verified": r["verified"], "eta": r["eta_min"],
+                            "context": r.get("facts", {}).get("context", {}).get("v")})
+    stage = s.get("stage", "offline")
+    active = stage in ("requesting", "uploading", "bootstrapping", "loading", "ready", "stopping")
+    return {"devices": devices, "recipes": recipes, "stage": stage, "selected": s.get("selected"),
+            "active": active, "idle": s.get("idle_stop_min"), "idle_left": s.get("idle_left_s"),
+            "connected": s.get("colab", {}).get("stage") == "connected" and not s.get("fake"),
+            "busy": bool(active or s.get("ledger_open") or s.get("downing") or s.get("coupling")
+                         or s.get("confirm") or any(r["status"] == "running" for r in s.get("vm_requests", [])))}
+
+
+def _save_state(path: pathlib.Path, data: dict) -> None:
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _read_state(path: pathlib.Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return {}
+
+
+def _export_sft_cmd() -> list[str]:
+    return [
+        sys.executable, str(TRAIN_DIR / "export_sft.py"),
+        "--out", str(SFT_JSONL_PATH),
+        "--results", str(TRAIN_RESULTS_PATH),
+        "--model-filter", EXPORT_MODEL_FILTER,
+    ]
+
+
+def _missing_tools() -> dict[str, list[str]]:
+    groups = {
+        "harvest": [TRAIN_DIR / "harvest.py"],
+        "collect": [TRAIN_DIR / "collect.py"],
+        "pack": [TRAIN_DIR / "export_sft.py"],
+        "gpu": [COLABLLM_SCRIPTS / "colab_vm.py", COLABLLM_SCRIPTS / "restore.py", COLAB_PY],
+        "qwen4": [TRAIN_DIR / "train_lora.py", COLAB_BIN],
+        "inkling": [TRAIN_DIR / "train_lora_inkling.py", COLAB_BIN],
+    }
+    missing = {}
+    for name, paths in groups.items():
+        for path in paths:
+            if not path.is_file() or not os.access(path, os.X_OK if path in (COLAB_PY, COLAB_BIN) else os.R_OK):
+                missing.setdefault(name, []).append("Colab Python" if path == COLAB_PY else path.name)
+    return missing
+
+
+def _validate_control(path: str, body: dict) -> None:
+    # Local training scripts can supply file paths to the runner, not the web client.
+    if path == "/api/train/start" and any(k in body for k in ("dataset_path", "simpo_dataset", "run_label", "revision")):
+        raise ValueError("Local training option")
+    if path in ("/api/train/start", "/api/collect/start", "/api/colab/request", "/api/colab/model"):
+        if body.get("confirm_billing") is not True:
+            raise ValueError("Billing confirmation required")
+    if path in ("/api/colab/terminate", "/api/colab/model/stop") and body.get("confirm_terminate") is not True:
+        raise ValueError("Termination confirmation required")
+    for key in ("session", "endpoint", "run", "label", "thinking", "model"):
+        if key in body and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", body[key]):
+            raise ValueError(f"Invalid {key}")
+    if "since" in body:
+        time.strptime(body["since"], "%Y-%m-%d")
+    for key in ("auto_stop", "watchdog_enabled"):
+        if key in body and type(body[key]) is not bool:
+            raise ValueError(f"Invalid {key}")
+    for key, limit in {"retries": 500, "backoff": 300, "workers": 128, "epochs": 100,
+                       "max_seq_len": 131072, "rank": 1024, "alpha": 4096, "grad_accum": 1024,
+                       "per_repo": 10000, "min_lines": 1000000, "idle_timeout_min": 240}.items():
+        if key in body and (type(body[key]) is not int or not 1 <= body[key] <= limit):
+            raise ValueError(f"Invalid {key}")
+    if "max_total_usd" in body:
+        budget = body["max_total_usd"]
+        if type(budget) not in (float, int) or not math.isfinite(budget) or budget < 0.01:
+            raise ValueError("Invalid budget")
+    if "lr" in body:
+        rate = str(body["lr"])
+        if not re.fullmatch(r"(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", rate) or not 0 < float(rate) <= 1:
+            raise ValueError("Invalid learning rate")
+    if body.get("shape", "st") not in ("st", "hm"):
+        raise ValueError("Invalid GPU shape")
+    if path in ("/api/colab/request", "/api/colab/model"):
+        acc = body.get("accelerator", "WATERFALL")
+        shape = body.get("shape", "hm" if acc == "A100" else "st")
+        if f"{acc}:{shape}" not in DEVICES and not (path == "/api/colab/request" and acc == "WATERFALL" and shape == "st"):
+            raise ValueError("Invalid accelerator or shape")
+        if path == "/api/colab/model" and not isinstance(body.get("recipe"), str):
+            raise ValueError("Missing recipe")
+    elif body.get("accelerator", "G4") not in ("G4", "A100", "H100"):
+        raise ValueError("Invalid training accelerator")
+    if body.get("base_model", "Qwen/Qwen4-35B-A3B") not in ("Qwen/Qwen4-35B-A3B", "thinkingmachines/Inkling-2-Mini"):
+        raise ValueError("Invalid student model")
 
 STATE_DIR.mkdir(parents=True, exist_ok=True)
 ADAPTERS_DIR.mkdir(parents=True, exist_ok=True)
@@ -65,6 +202,7 @@ COLAB_CACHE: dict = {
     "balance": None,
     "rate_per_hour": 0.0,
     "assignments": [],
+    "sessions": [],
     "box_info": None,
     "vm_first_seen": None,
     "idle_since": None,
@@ -73,6 +211,7 @@ COLAB_CACHE: dict = {
     "watchdog_last_action": None,
     "error": None,
 }
+COLAB_CACHE.update(_read_state(IDLE_SETTINGS))
 
 # Parsed live G4 training metrics
 TRAIN_METRICS_LOCK = threading.Lock()
@@ -99,6 +238,7 @@ TRAIN_METRICS: dict = {
     "last_line": "",
     "output_adapter": None,
 }
+TRAIN_METRICS.update(_read_state(TRAIN_HISTORY))
 
 LOSS_RE = re.compile(
     r"ep=(\d+)/(\d+)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?"
@@ -117,7 +257,14 @@ def _proc_running(cmd_substr: str) -> list[dict]:
             if cmd_substr in ln and "kiln/server.py" not in ln and "ps -eo" not in ln:
                 parts = ln.strip().split(None, 4)
                 if len(parts) >= 5:
-                    out.append({"pid": int(parts[0]), "etime": parts[1], "cpu": parts[2], "mem": parts[3], "cmd": parts[4][:180]})
+                    proc = {"pid": int(parts[0]), "etime": parts[1], "cpu": parts[2], "mem": parts[3]}
+                    if cmd_substr.endswith("collect.py"):
+                        # Extract only collector options, before truncation. A launch is not a model observation.
+                        options = dict(re.findall(r"(?:^|\s)--(model|label|run)(?:=|\s+)([^\s]+)", parts[4]))
+                        proc.update(options)
+                    elif cmd_substr != "run_train.sh":
+                        proc["cmd"] = parts[4][:180]
+                    out.append(proc)
     except Exception:
         pass
     return out
@@ -127,10 +274,18 @@ def _refresh_colab_cache(force: bool = False) -> dict:
     with COLAB_CACHE_LOCK:
         now = time.time()
         if not force and (now - COLAB_CACHE["ts"]) < 20.0:
-            return dict(COLAB_CACHE)
+            cached = dict(COLAB_CACHE)
+            if cached.get("vm_first_seen"):
+                cached["uptime_s"] = int(now - cached["vm_first_seen"])
+            if cached.get("idle_since") and cached["watchdog_enabled"]:
+                cached["idle_remaining_s"] = max(0, int(cached["idle_timeout_min"] * 60 - (now - cached["idle_since"])))
+            else:
+                cached["idle_remaining_s"] = None
+            return cached
     balance = None
     rate = 0.0
     assignments = []
+    sessions = []
     err = None
     try:
         if COLAB_PY.exists() and (COLABLLM_SCRIPTS / "colab_ccu.py").exists():
@@ -160,13 +315,15 @@ def _refresh_colab_cache(force: bool = False) -> dict:
                 "for a in state.client.list_assignments():\n"
                 "    acc = getattr(getattr(a, 'accelerator', None), 'value', '?')\n"
                 "    shp = getattr(getattr(a, 'machine_shape', None), 'name', '?')\n"
-                "    out.append(f'{acc} ({shp}) · {a.endpoint}')\n"
+                "    out.append(dict(acc=acc, shape=shp, endpoint=a.endpoint))\n"
                 "print('LIVE_ASSIGN ' + json.dumps(out))\n"
             )
             r = subprocess.run([str(COLAB_PY), "-c", probe_code], capture_output=True, text=True, timeout=15)
-            for ln in r.stdout.splitlines():
-                if ln.startswith("LIVE_ASSIGN "):
-                    assignments = json.loads(ln[len("LIVE_ASSIGN "):])
+            data = next(ln.removeprefix("LIVE_ASSIGN ") for ln in r.stdout.splitlines() if ln.startswith("LIVE_ASSIGN "))
+            for a in json.loads(data):
+                shape = "hm" if "HIGH" in a["shape"] else "st"
+                sessions.append({"device": f"{a['acc']}:{shape}", "endpoint": a["endpoint"]})
+                assignments.append(f"{a['acc']} ({a['shape']}) · {a['endpoint']}")
         elif COLAB_BIN.exists():
             r = subprocess.run([str(COLAB_BIN), "sessions"], capture_output=True, text=True, timeout=12)
             for ln in r.stdout.splitlines():
@@ -175,8 +332,8 @@ def _refresh_colab_cache(force: bool = False) -> dict:
                     continue
                 if "m-s-" in s or "gpu" in s.lower() or "tpu" in s.lower() or "g4" in s.lower() or "a100" in s.lower():
                     assignments.append(s)
-    except Exception:
-        pass
+    except (OSError, ValueError, subprocess.SubprocessError, StopIteration):
+        err = "Unable to list Colab sessions"
 
     # Parse latest hardware box probe line from colab-vm.log or g4-train.log
     box_info = None
@@ -213,10 +370,12 @@ def _refresh_colab_cache(force: bool = False) -> dict:
             "balance": balance,
             "rate_per_hour": rate,
             "assignments": assignments,
+            "sessions": sessions,
             "box_info": box_info if assignments else None,
             "vm_first_seen": vm_first,
             "idle_since": idle_since,
             "error": err,
+            "active_gpu_work": active_gpu_work,
         })
         out = dict(COLAB_CACHE)
         out["uptime_s"] = int(now_ts - vm_first) if vm_first else 0
@@ -253,6 +412,8 @@ def _colab_idle_watchdog_loop() -> None:
                 continue
             rem = st.get("idle_remaining_s")
             if rem is not None and rem <= 0:
+                if _compute_state()["busy"]:
+                    continue
                 msg = f"Auto-released idle Colab GPU after {st['idle_timeout_min']}m inactivity at {time.strftime('%H:%M:%S')}"
                 print(f"[watchdog] {msg}", flush=True)
                 _terminate_all_colab_vms()
@@ -268,11 +429,11 @@ def _read_harvest_state() -> dict:
     by_repo: dict[str, int] = {}
     recent: list[dict] = []
     total = 0
-    excluded_cnt = 7
+    excluded_cnt = 0
     if MANIFEST_PATH.exists():
         try:
             m = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-            excluded_cnt = len(m.get("excluded_eval_prs") or []) or 7
+            excluded_cnt = len(m.get("excluded_eval_prs") or [])
             tasks = m.get("tasks") or {}
             total = len(tasks)
             items = []
@@ -291,7 +452,7 @@ def _read_harvest_state() -> dict:
                     "files": len(s.get("src_files") or []),
                     "lines": s.get("src_changed_lines") or 0,
                     "issue": s.get("issue_number"),
-                    "title": (s.get("title") or "")[:88],
+                    "title": s.get("title") or "",
                 })
             # Sort newest merged first
             items.sort(key=lambda x: (x["merged_at"], x["lines"]), reverse=True)
@@ -326,12 +487,24 @@ def _tool_to_phase(tool_name: str) -> str:
     if t in ("grep", "glob", "find"):
         return "Searching codebase"
     if t in ("edit", "write"):
-        return "Writing fix"
+        return "Editing files"
     if t in ("bash",):
-        return "Running tests / shell"
+        return "Running a command"
     if t in ("todo",):
         return "Planning steps"
-    return "Thinking"
+    return f"Using {tool_name}" if tool_name else "Waiting for teacher"
+
+
+def _teacher_id(msg: dict) -> str:
+    """Use the assistant's own identity, never tool payloads or a student model."""
+    model = msg.get("model")
+    if msg.get("role") != "assistant" or not isinstance(model, str) or not model.strip():
+        return ""
+    model = model.strip()
+    provider = msg.get("provider")
+    if isinstance(provider, str) and provider and not model.startswith(provider + "/"):
+        return f"{provider}/{model}"
+    return model
 
 
 def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
@@ -355,7 +528,9 @@ def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
             st = j.stat()
             if (now - st.st_mtime) > 900:
                 continue
-            # Tail parse last ~120 KB for speed
+            model = effort = ""
+            phase = "Waiting for teacher"
+            open_tools = {}
             turns = 0
             tools = 0
             out_tok = 0
@@ -364,32 +539,59 @@ def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
             last_tool = ""
             last_tool_args = ""
             try:
-                raw = j.read_bytes()
-                txt = raw.decode("utf-8", errors="replace")
-                for ln in txt.splitlines():
+                stream = j.open(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            with stream:
+                for ln in stream:
                     if not ln.strip():
                         continue
                     try:
                         ev = json.loads(ln)
-                    except Exception:
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(ev, dict):
                         continue
                     tp = ev.get("type", "")
+                    if tp in ("message_start", "message_end", "turn_end"):
+                        msg = ev.get("message")
+                        if not isinstance(msg, dict):
+                            continue
+                        teacher = _teacher_id(msg)
+                        if teacher:
+                            model = teacher
+                            controls = msg.get("requestControls")
+                            level = controls.get("effort") if isinstance(controls, dict) else None
+                            next_effort = level.get("topLevel") if isinstance(level, dict) else level
+                            if isinstance(next_effort, str) and next_effort:
+                                effort = next_effort
+                            if tp == "message_start":
+                                phase = "Generating response"
                     if tp == "turn_end":
                         turns += 1
-                        msg = ev.get("message") or {}
-                        u = msg.get("usage") or {}
-                        out_tok += int(u.get("output") or 0)
-                        c = u.get("cost")
-                        if isinstance(c, dict):
-                            cost += float(c.get("total") or 0.0)
+                        phase = "Turn complete"
+                        u = msg.get("usage")
+                        if isinstance(u, dict):
+                            try:
+                                out_tok += int(u.get("output") or 0)
+                                c = u.get("cost")
+                                if isinstance(c, dict):
+                                    cost += float(c.get("total") or 0)
+                            except (TypeError, ValueError, OverflowError):
+                                pass
                         for b in (msg.get("content") or []):
                             if isinstance(b, dict) and b.get("type") == "thinking":
                                 th = (b.get("thinking") or "").strip()
                                 if th:
                                     last_think = th[-260:]
                     elif tp == "message_update":
-                        ae = ev.get("assistantMessageEvent") or {}
+                        ae = ev.get("assistantMessageEvent")
+                        if not isinstance(ae, dict):
+                            continue
+                        if ae.get("type") == "text_delta":
+                            phase = "Writing response"
                         if ae.get("type") == "thinking_delta":
+                            phase = "Thinking"
                             d = ae.get("delta") or ""
                             if d:
                                 last_think = (last_think + d)[-260:]
@@ -397,8 +599,16 @@ def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
                         tools += 1
                         last_tool = ev.get("toolName") or ev.get("name") or ""
                         last_tool_args = str(ev.get("args") or "")[:120]
-            except Exception:
-                pass
+                        open_tools[ev.get("toolCallId")] = last_tool
+                    elif tp == "tool_execution_end":
+                        open_tools.pop(ev.get("toolCallId"), None)
+                        phase = "Tool finished"
+                    elif tp == "turn_start":
+                        phase = "Waiting for teacher"
+                    elif tp == "agent_end":
+                        phase = "Agent finished"
+            if not isinstance(effort, str):
+                effort = ""
             parts = tdir.name.split("_")
             lang = parts[1] if len(parts) > 2 else "?"
             elapsed = int(now - tdir.stat().st_ctime)
@@ -412,7 +622,9 @@ def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
                 "repo": repo_short,
                 "pr": spec.get("pr"),
                 "title": (spec.get("title") or tdir.name)[:100],
-                "phase": _tool_to_phase(last_tool),
+                "model": model,
+                "effort": effort,
+                "phase": _tool_to_phase(next(reversed(open_tools.values()))) if open_tools else phase,
                 "turns": turns,
                 "tools": tools,
                 "out_tokens": out_tok,
@@ -426,7 +638,7 @@ def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
                 "stdout_path": str(j),
             })
     workers.sort(key=lambda w: w["age_s"])
-    return workers[:12]
+    return workers
 
 
 def _read_collect_state() -> dict:
@@ -475,7 +687,16 @@ def _read_collect_state() -> dict:
         }
 
     active_workers = _scan_active_workers(mtasks)
-    active_procs = _proc_running("swe26-train/collect.py") + _proc_running("run_train.sh")
+    collectors = _proc_running(str(TRAIN_DIR / "collect.py"))
+    active_procs = collectors + _proc_running("run_train.sh")
+    for worker in active_workers:
+        if worker["model"]:
+            continue
+        # The runner names directories <sanitized label>_<run>. Never borrow a sibling's model.
+        matches = {p["model"] for p in collectors if p.get("model") and p.get("label") and p.get("run")
+                   and worker["run"] == re.sub(r"[/: ]", "-", p["label"]) + "_" + p["run"]}
+        if len(matches) == 1:
+            worker["requested_model"] = matches.pop()
     return {
         "total_runs": len(rows),
         "passed_runs": len(passed),
@@ -488,6 +709,7 @@ def _read_collect_state() -> dict:
         "proxy": proxy_stats,
         "active": len(active_procs) > 0 or len(active_workers) > 0,
         "procs": active_procs[:6],
+        "requested_models": sorted({p["model"] for p in collectors if p.get("model")}),
         "active_workers": active_workers,
         "recent_results": list(reversed(rows[-60:])),
     }
@@ -616,14 +838,19 @@ def _read_swe26_state() -> dict:
     }
     board = []
     for (model, run), sub in by_run.items():
-        if len(sub) < 6:
+        # A retry replaces a case, not a missing test. Compare and charge
+        # the same six observations, regardless of other tasks in the file.
+        by_t = {r["task"]: r for r in sub if r["task"] in core_tasks}
+        if len(by_t) != len(core_tasks) or any(r.get("passed") is None for r in by_t.values()):
             continue
-        by_t = {r["task"]: r for r in sub}
-        solved = sum(1 for t in core_tasks if by_t.get(t, {}).get("passed"))
+        cases = by_t.values()
+        solved = sum(bool(r["passed"]) for r in cases)
         tier = "LOCAL"
-        if any(k in model for k in ("fable", "astra", "neon")):
+        # The teacher may appear in a local student's adapter suffix.
+        family = model.lower().split("-", 1)[0]
+        if family in ("claude", "gpt", "gemini", "fable", "astra", "neon"):
             tier = "FRONTIER"
-        elif any(k in model for k in ("kimi", "deepseek")):
+        elif family in ("kimi", "deepseek"):
             tier = "OPEN"
         board.append({
             "model": model,
@@ -632,19 +859,19 @@ def _read_swe26_state() -> dict:
             "aa": aa_map.get(model),
             "solved": solved,
             "total": len(core_tasks),
-            "turns": sum(int(r.get("turns") or 0) for r in sub),
-            "tools": sum(int(r.get("tools") or 0) for r in sub),
-            "out_tokens": sum(int(r.get("out_tokens") or 0) for r in sub),
-            "secs": sum(int(r.get("secs") or 0) for r in sub),
-            "cost_usd": round(sum(float(r.get("cost_usd") or 0.0) for r in sub), 2),
-            "tasks": {t: bool(by_t.get(t, {}).get("passed")) for t in core_tasks},
+            "turns": sum(int(r.get("turns") or 0) for r in cases),
+            "tools": sum(int(r.get("tools") or 0) for r in cases),
+            "out_tokens": sum(int(r["out_tokens"]) for r in cases) if all(r.get("out_tokens") is not None for r in cases) else None,
+            "secs": sum(int(r.get("secs") or 0) for r in cases),
+            "cost_usd": round(sum(float(r["cost_usd"]) for r in cases), 2) if all(r.get("cost_usd") is not None for r in cases) else None,
+            "tasks": {t: bool(by_t[t]["passed"]) for t in core_tasks},
         })
-    board.sort(key=lambda x: (-x["solved"], -(x["aa"] or 0), x["out_tokens"]))
+    board.sort(key=lambda x: (-x["solved"], -(x["aa"] or 0), x["out_tokens"] if x["out_tokens"] is not None else math.inf))
     return {"core_tasks": core_tasks, "leaderboard": board}
 
 
 def _read_local_rig() -> dict:
-    gpu = {"name": "RTX 5070 Ti", "vram_used_mb": 0, "vram_total_mb": 16303, "util": 0, "temp": 0}
+    gpu = None
     gpus = []
     try:
         p = subprocess.run(
@@ -680,10 +907,10 @@ def _read_local_rig() -> dict:
     return {"gpu": gpu, "gpus": gpus, "ram_used_gb": mem_used_gb, "ram_total_gb": mem_tot_gb}
 
 
-def _read_trace_detail(task_id: str) -> dict:
+def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
     """Return full raw turn-by-turn <think>, tool calls, tool outputs, and Qwen4 loss-mask preview."""
-    # Prefer exported SFT record if present, else parse directly from train_results.jsonl workdir
-    if SFT_JSONL_PATH.exists():
+    # An attempt is specific to a teacher and batch. A packed lesson can be a different attempt.
+    if not (run or model) and SFT_JSONL_PATH.exists():
         for ln in SFT_JSONL_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
             if not ln.strip():
                 continue
@@ -700,6 +927,8 @@ def _read_trace_detail(task_id: str) -> dict:
             try:
                 r = json.loads(ln)
             except Exception:
+                continue
+            if (run and r.get("run") != run) or (model and r.get("model") != model):
                 continue
             if r.get("task") == task_id and r.get("workdir"):
                 j = pathlib.Path(r["workdir"]) / "stdout.jsonl"
@@ -724,7 +953,7 @@ def _read_trace_detail(task_id: str) -> dict:
                                 {"id": b.get("id"), "type": "function", "function": {"name": b.get("name"), "arguments": b.get("arguments")}}
                                 for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "toolCall"
                             ]
-                            msgs.append({"role": "assistant", "reasoning_content": th, "content": tx, "tool_calls": tcs})
+                            msgs.append({"role": "assistant", "model": _teacher_id(m), "reasoning_content": th, "content": tx, "tool_calls": tcs})
                         elif role == "toolResult":
                             txt = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
                             msgs.append({"role": "tool", "name": m.get("toolName"), "tool_call_id": m.get("toolCallId"), "content": txt[:6000]})
@@ -739,12 +968,16 @@ def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict 
             return {"ok": False, "error": f"{name} is already running (pid {prev['proc'].pid})"}
         log_path.parent.mkdir(parents=True, exist_ok=True)
         lf = log_path.open("w", encoding="utf-8")
+        if name == "colab_vm":
+            lf.write("Starting GPU request. Waiting for Colab capacity...\n")
+            lf.flush()
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
+            start_new_session=True,
             env=env or dict(os.environ),
         )
         PROCS[name] = {"proc": proc, "log_path": str(log_path), "started_at": time.time(), "cmd": " ".join(cmd)}
@@ -778,35 +1011,106 @@ def _stop_managed(name: str) -> dict:
         info = PROCS.get(name)
         if not info or info["proc"].poll() is not None:
             return {"ok": False, "error": f"{name} not running"}
-        info["proc"].terminate()
+        os.killpg(info["proc"].pid, signal.SIGTERM)
         return {"ok": True, "terminated_pid": info["proc"].pid}
 
 
-def _launch_g4_training(cfg: dict) -> dict:
+def _request_gpu(body: dict) -> dict:
+    acc = body.get("accelerator", "WATERFALL")
+    if acc == "WATERFALL":
+        targets = [{"accelerator": key.split(":")[0], "variant": "GPU", "shape": key.split(":")[1]}
+                   for key in TRAIN_DEVICES]
+        target = ["--targets-json", json.dumps(targets)]
+    else:
+        target = ["--accelerator", acc, "--shape", body.get("shape", "hm" if acc == "A100" else "st")]
+    cmd = [str(COLAB_PY), str(HERE / "request_gpu.py"), str(COLABLLM_SCRIPTS), *target,
+           "--retries", str(body.get("retries", 1)), "--backoff", str(body.get("backoff", 10)),
+           "--max-backoff", "45", "--backoff-mode", "exponential"]
+
+    def allocated(line):
+        if line.startswith("REQ_OK "):
+            with PROCS_LOCK:
+                PROCS["colab_vm"]["endpoint"] = json.loads(line[7:])["endpoint"]
+            _refresh_colab_cache(force=True)
+
+    return _start_managed("colab_vm", cmd, LOGS_DIR / "colab-vm.log", on_line=allocated,
+                          on_exit=lambda rc: _refresh_colab_cache(force=True))
+
+
+def _start_compute(path: str, body: dict) -> dict:
+    with PROCS_LOCK:
+        if any(k in PROCS and PROCS[k]["proc"].poll() is None for k in ("colab_vm", "g4_train")):
+            return {"ok": False, "error": "A GPU request or training run is already in progress."}
+    compute = _compute_state()
+    if compute["busy"]:
+        return {"ok": False, "error": "Finish the current ColabLLM session or pending request first."}
+    account = _refresh_colab_cache(force=True)
+    if account["error"]:
+        return {"ok": False, "error": "Could not verify Colab sessions. Refresh before retrying."}
+    if path == "/api/colab/request":
+        if account["assignments"]:
+            return {"ok": False, "error": "A VM is already assigned. Manage it before requesting another."}
+        return _request_gpu(body)
+
+    if path == "/api/train/start":
+        return _launch_g4_training(body, account)
+    endpoint = body.get("endpoint")
+    session = next((s for s in account["sessions"] if s["endpoint"] == endpoint), None)
+
+    device = f"{body['accelerator']}:{body.get('shape', 'hm' if body['accelerator'] == 'A100' else 'st')}"
+    if not compute["connected"] or not any(r["id"] == body["recipe"] and r["device"] == device
+                                           for r in compute["recipes"]):
+        return {"ok": False, "error": "Check ColabLLM and select a compatible model."}
+    if (endpoint and (not session or session["device"] != device)) or (not endpoint and account["assignments"]):
+        return {"ok": False, "error": "Colab assignments changed. Review the session before starting."}
+    result = _model_control("select", {"recipe": body["recipe"], "endpoint": endpoint, "confirm": True})
+    if not result.get("ok"):
+        return {"ok": False, "error": "Insufficient compute units." if result.get("code") == "budget"
+                else "Launch not confirmed. Check ColabLLM before retrying."}
+    return {"ok": True, "message": "Model launch accepted"}
+
+
+def _launch_g4_training(cfg: dict, account: dict | None = None) -> dict:
     """Upload sft_kimi_polyglot.jsonl + train_lora.py to live Colab G4, run training, stream loss, download adapter."""
+    if account is None:
+        account = _refresh_colab_cache(force=True)
+    candidates = [s for s in account["sessions"] if not cfg.get("endpoint") or cfg["endpoint"] == s["endpoint"]]
+    if len(candidates) != 1 or candidates[0]["device"] not in TRAIN_DEVICES:
+        return {"ok": False, "error": "Training requires a G4, H100 or A100 High-RAM session."}
+    machine = candidates[0]
+    accelerator, shape = machine["device"].split(":")
     if not SFT_JSONL_PATH.exists():
         # Auto-export first
-        subprocess.run([sys.executable, str(TRAIN_DIR / "export_sft.py")], check=False)
+        subprocess.run(_export_sft_cmd(), check=False)
     if not SFT_JSONL_PATH.exists():
-        return {"ok": False, "error": "No exported sft_kimi_polyglot.jsonl yet"}
+        return {"ok": False, "error": f"No exported {SFT_JSONL_PATH.name} yet"}
 
     session = (cfg.get("session") or "kiln-g4").strip()
-    accelerator = str(cfg.get("accelerator") or "G4").upper()
-    shape = str(cfg.get("shape") or ("hm" if accelerator == "A100" else "st"))
     base_model_raw = str(cfg.get("base_model") or "Qwen/Qwen4-35B-A3B").strip()
     is_inkling = "inkling" in base_model_raw.lower()
-    base_model = "thinkingmachines/Inkling-2-Mini" if is_inkling else "Qwen/Qwen4-35B-A3B"
+    base_model = (
+        base_model_raw if ("/" in base_model_raw) else ("nokeepai/Inkling-2-Mini-Unbound" if is_inkling else "Qwen/Qwen4-35B-A3B")
+    )
+    revision = str(cfg.get("revision") or "").strip()
+    rslora = bool(cfg.get("rslora", False))
+    dataset_override = str(cfg.get("dataset_path") or "").strip()
+    local_dataset = pathlib.Path(dataset_override) if dataset_override else SFT_JSONL_PATH
+    if not local_dataset.exists():
+        return {"ok": False, "error": f"Dataset not found: {local_dataset}"}
+    simpo_override = str(cfg.get("simpo_dataset") or "").strip()
+    local_simpo = pathlib.Path(simpo_override) if simpo_override and pathlib.Path(simpo_override).exists() else None
     local_trainer = TRAIN_DIR / ("train_lora_inkling.py" if is_inkling else "train_lora.py")
     remote_trainer = "/content/train_lora_inkling.py" if is_inkling else "/content/train_lora.py"
     remote_out = "/content/out-inkling" if is_inkling else "/content/out-qwen4"
-    max_seq = int(cfg.get("max_seq_len") or 16384)
-    epochs = int(cfg.get("epochs") or 2)
+    max_seq = int(cfg.get("max_seq_len", 4096 if is_inkling else 16384))
+    epochs = int(cfg.get("epochs", 1 if is_inkling else 2))
     lr = str(cfg.get("lr") or "5e-5")
     rank = int(cfg.get("rank") or 32)
     alpha = int(cfg.get("alpha") or (64 if is_inkling else 32))
-    grad_accum = int(cfg.get("grad_accum") or 4)
+    grad_accum = int(cfg.get("grad_accum", 8 if is_inkling else 4))
     auto_stop = bool(cfg.get("auto_stop", True))
-    tag_prefix = "inkling2-kimi31" if is_inkling else "qwen4-kimi31"
+    run_label = str(cfg.get("run_label") or "").strip()
+    tag_prefix = run_label or (f"inkling2-{TEACHER_TAG}" if is_inkling else f"qwen4-{TEACHER_TAG}")
     run_tag = time.strftime(f"{tag_prefix}-%Y%m%d-%H%M")
     out_local = ADAPTERS_DIR / run_tag
     out_local.mkdir(parents=True, exist_ok=True)
@@ -824,6 +1128,15 @@ def _launch_g4_training(cfg: dict) -> dict:
         "print(f'GPU: {torch.cuda.get_device_name(0)} | VRAM: {torch.cuda.get_device_properties(0).total_memory/1e9:.1f} GB | disk_free={free_gb:.1f} GB | transformers={transformers.__version__}', flush=True)\n",
         encoding="utf-8",
     )
+    remote_dataset = f"/content/{local_dataset.name}"
+    remote_simpo = f"/content/{local_simpo.name}" if local_simpo else ""
+    extra_cmd = []
+    if revision:
+        extra_cmd += ["--revision", revision]
+    if rslora:
+        extra_cmd += ["--rslora"]
+    if local_simpo:
+        extra_cmd += ["--simpo-dataset", remote_simpo]
     train_exec_py = STATE_DIR / "g4_step3_train.py"
     train_exec_py.write_text(
         "import os, subprocess, sys\n"
@@ -832,14 +1145,14 @@ def _launch_g4_training(cfg: dict) -> dict:
         "env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'\n"
         f"cmd = [sys.executable, '-u', {remote_trainer!r}, "
         f"'--base-model', {base_model!r}, "
-        f"'--dataset', '/content/sft_kimi_polyglot.jsonl', "
+        f"'--dataset', {remote_dataset!r}, "
         f"'--output-dir', {remote_out!r}, "
         f"'--max-seq-len', '{max_seq}', "
         f"'--epochs', '{epochs}', "
-        f"'--lr', '{lr}', "
+        f"'--lr', {lr!r}, "
         f"'--rank', '{rank}', "
         f"'--alpha', '{alpha}', "
-        f"'--grad-accum', '{grad_accum}']\n"
+        f"'--grad-accum', '{grad_accum}'] + {extra_cmd!r}\n"
         "p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)\n"
         "for line in p.stdout:\n"
         "    print(line, end='', flush=True)\n"
@@ -849,50 +1162,37 @@ def _launch_g4_training(cfg: dict) -> dict:
 
     colab_py = str(COLAB_PY if COLAB_PY.exists() else sys.executable)
     restore_py = COLABLLM_SCRIPTS / "restore.py"
-    # Auto-detect whichever live Colab GPU assignment exists (G4, H100, or A100) and adopt it as `kiln-g4`
-    adopt_script = STATE_DIR / "adopt_live_gpu.py"
-    adopt_script.write_text(
-        "import subprocess, sys\n"
-        "from colab_cli.common import state\n"
-        f"restore_py = {str(restore_py)!r}\n"
-        f"session = {session!r}\n"
-        "live = list(state.client.list_assignments())\n"
-        "if not live:\n"
-        "    raise SystemExit('No live Colab GPU assignment found! Request a GPU first.')\n"
-        "a = live[0]\n"
-        "acc = getattr(getattr(a, 'accelerator', None), 'value', 'G4')\n"
-        "shp = 'hm' if 'HIGH' in str(getattr(getattr(a, 'machine_shape', None), 'name', '')).upper() else 'st'\n"
-        "print(f'Adopting live Colab assignment: {acc} ({shp}) endpoint={a.endpoint} -> session {session}', flush=True)\n"
-        "rc = subprocess.call([sys.executable, restore_py, '-n', session, '--accelerator', acc, '--shape', shp, '--endpoint', a.endpoint, '--min-vram-gib', '70'])\n"
-        "sys.exit(rc)\n",
-        encoding="utf-8",
-    )
-    adopt_block = (
-        f'"{colab_py}" "{adopt_script}"\n'
-        if restore_py.exists()
-        else f'echo "Using existing colab session {session}"\n'
-    )
+    # Bind training to the reviewed assignment, never whichever VM is listed first.
+    adopt_block = shlex.join([colab_py, str(restore_py), "-n", session, "--endpoint", machine["endpoint"],
+                              "--accelerator", accelerator, "--shape", shape, "--min-vram-gib", "70"]) + "\n"
 
+    finish = ('echo "Stopping Colab session"; "$COLAB" stop -s "$SESSION"' if auto_stop
+              else 'echo "Keeping Colab VM alive (auto_stop=false)"')
+    quote = shlex.quote
+    simpo_upload = f'"$COLAB" upload -s "$SESSION" {quote(str(local_simpo))} {quote(remote_simpo)}\n' if local_simpo else ""
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
-COLAB="{COLAB_BIN}"
-SESSION="{session}"
+COLAB={quote(str(COLAB_BIN))}
+SESSION={quote(session)}
 echo "=== [0/5] Adopting / verifying Colab {accelerator} session ($SESSION) ==="
 {adopt_block}
 echo "=== [1/5] Installing transformers/safetensors/accelerate on Colab {accelerator} ==="
-"$COLAB" exec -s "$SESSION" --timeout 0 -f "{prep_py}"
-echo "=== [2/5] Uploading {local_trainer.name} + sft_kimi_polyglot.jsonl ==="
-"$COLAB" upload -s "$SESSION" "{local_trainer}" {remote_trainer}
-"$COLAB" upload -s "$SESSION" "{SFT_JSONL_PATH}" /content/sft_kimi_polyglot.jsonl
-echo "=== [3/5] Running BF16 LoRA training ({base_model} | r={rank}, alpha={alpha}, max_seq={max_seq}, epochs={epochs}, lr={lr}, ga={grad_accum}) ==="
-"$COLAB" exec -s "$SESSION" --timeout 0 -f "{train_exec_py}"
+"$COLAB" exec -s "$SESSION" --timeout 0 -f {quote(str(prep_py))}
+echo "=== [2/5] Uploading {local_trainer.name} + {local_dataset.name} ==="
+"$COLAB" upload -s "$SESSION" {quote(str(local_trainer))} {remote_trainer}
+"$COLAB" upload -s "$SESSION" {quote(str(local_dataset))} {quote(remote_dataset)}
+{simpo_upload}echo "=== [3/5] Running BF16 LoRA training ({base_model} rev={revision or 'main'} | r={rank}, alpha={alpha}, rslora={rslora}, max_seq={max_seq}, epochs={epochs}, lr={lr}, ga={grad_accum}) ==="
+"$COLAB" exec -s "$SESSION" --timeout 0 -f {quote(str(train_exec_py))}
 echo "=== [4/5] Downloading finished adapter_bf16.safetensors + PEFT files ==="
-"$COLAB" download -s "$SESSION" {remote_out}/adapter_bf16.safetensors "{out_local / 'adapter_bf16.safetensors'}"
-"$COLAB" download -s "$SESSION" {remote_out}/adapter_model.safetensors "{out_local / 'adapter_model.safetensors'}"
-"$COLAB" download -s "$SESSION" {remote_out}/adapter_config.json "{out_local / 'adapter_config.json'}"
-"$COLAB" download -s "$SESSION" {remote_out}/epoch_1/adapter_bf16.safetensors "{out_local / 'epoch1_adapter_bf16.safetensors'}" || true
-echo "ADAPTER_READY {out_local / 'adapter_bf16.safetensors'}"
-{"echo '=== [5/5] Auto-stopping Colab session to halt billing ==='; \"$COLAB\" stop -s \"$SESSION\"" if auto_stop else "echo '=== [5/5] Keeping Colab VM alive (auto_stop=false) ==='"}
+OUT={quote(str(out_local))}
+"$COLAB" download -s "$SESSION" {remote_out}/adapter_bf16.safetensors "$OUT/adapter_bf16.safetensors"
+"$COLAB" download -s "$SESSION" {remote_out}/adapter_model.safetensors "$OUT/adapter_model.safetensors"
+"$COLAB" download -s "$SESSION" {remote_out}/adapter_config.json "$OUT/adapter_config.json"
+"$COLAB" download -s "$SESSION" {remote_out}/sft_final/adapter_bf16.safetensors "$OUT/sft_final_adapter_bf16.safetensors" || true
+"$COLAB" download -s "$SESSION" {remote_out}/epoch_1/adapter_bf16.safetensors "$OUT/epoch1_adapter_bf16.safetensors" || true
+"$COLAB" download -s "$SESSION" {remote_out}/epoch_2/adapter_bf16.safetensors "$OUT/epoch2_adapter_bf16.safetensors" || true
+echo "ADAPTER_READY $OUT/adapter_bf16.safetensors"
+{finish}
 echo "=== G4 FOUNDRY JOB COMPLETE ==="
 """
     runner = STATE_DIR / "run_g4_train.sh"
@@ -974,6 +1274,7 @@ echo "=== G4 FOUNDRY JOB COMPLETE ==="
         with TRAIN_METRICS_LOCK:
             if TRAIN_METRICS.get("status") == "running":
                 TRAIN_METRICS["status"] = "completed" if rc == 0 else "error"
+            _save_state(TRAIN_HISTORY, TRAIN_METRICS)
 
     return _start_managed("g4_train", [str(runner)], log_path, on_line=_on_line, on_exit=_on_exit)
 
@@ -1021,7 +1322,7 @@ def _resolve_log_source(source: str) -> pathlib.Path | None:
         # Stream specific task stdout.jsonl formatted cleanly
         tid = source.split(":", 1)[1]
         for w in _scan_active_workers():
-            if w["task"] == tid:
+            if f"{w['run']}/{w['task']}" == tid:
                 return pathlib.Path(w["stdout_path"])
     return None
 
@@ -1076,7 +1377,8 @@ def _format_raw_tail(path: pathlib.Path, source: str, max_lines: int = 80) -> li
                 kind = "warn"
             elif l.startswith("===") or "ep=" in l:
                 kind = "accent"
-            out.append({"kind": kind, "text": l[:260]})
+            # The console decodes request events as JSON, including long error strings.
+            out.append({"kind": kind, "text": l if l.startswith("REQ_") else l[:260]})
         return out
 
 
@@ -1101,16 +1403,16 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_body_json(self) -> dict:
-        ln = int(self.headers.get("Content-Length", "0"))
-        if ln <= 0:
-            return {}
-        try:
-            return json.loads(self.rfile.read(ln).decode("utf-8"))
-        except Exception:
-            return {}
+    def _trusted_host(self) -> bool:
+        address, port = self.connection.getsockname()[:2]
+        hosts = {address}
+        if address.startswith("127."):
+            hosts.add("localhost")
+        return self.headers.get("Host") in {f"{host}:{port}" for host in hosts}
 
     def do_GET(self):
+        if not self._trusted_host():
+            return self._json(403, {"error": "Use the console's local address"})
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
@@ -1119,6 +1421,7 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             html = (HERE / "index.html").read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
             self.send_header("Content-Length", str(len(html)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
@@ -1132,13 +1435,16 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
                 tm = dict(TRAIN_METRICS)
             with PROCS_LOCK:
                 managed = {
-                    k: {"running": v["proc"].poll() is None, "pid": v["proc"].pid, "started_at": v["started_at"]}
+                    k: {"running": v["proc"].poll() is None, "pid": v["proc"].pid, "started_at": v["started_at"],
+                        "exit": v["proc"].poll(), "endpoint": v.get("endpoint")}
                     for k, v in PROCS.items()
                 }
             self._json(200, {
                 "ts": time.time(),
+                "missing": _missing_tools(),
                 "rig": _read_local_rig(),
                 "colab": _refresh_colab_cache(force=force_colab),
+                "compute": _compute_state(),
                 "harvest": _read_harvest_state(),
                 "collect": _read_collect_state(),
                 "curate": _read_curate_state(),
@@ -1158,7 +1464,7 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
 
         if path.startswith("/api/trace/"):
             tid = urllib.parse.unquote(path[len("/api/trace/"):])
-            self._json(200, _read_trace_detail(tid))
+            self._json(200, _read_trace_detail(tid, qs.get("run", [""])[0], qs.get("model", [""])[0]))
             return
 
         if path == "/api/stream":
@@ -1188,13 +1494,46 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        parsed = urllib.parse.urlsplit(self.path)
-        path = parsed.path
-        body = self._read_body_json()
+        if (not self._trusted_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]
+                or self.headers.get("X-Kiln-Control") != "1"):
+            return self._json(403, {"ok": False, "error": "Use the local KILN console"})
+        if self.headers.get_content_type() != "application/json":
+            return self._json(415, {"ok": False, "error": "Expected JSON"})
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16384:
+                raise ValueError
+            body = json.loads(self.rfile.read(length))
+            if not isinstance(body, dict):
+                raise ValueError
+            _validate_control(path, body)
+        except (ValueError, TypeError, OverflowError, RecursionError):
+            return self._json(400, {"ok": False, "error": "Check action settings and required confirmation."})
+        model = "inkling" if body.get("base_model") == "thinkingmachines/Inkling-2-Mini" else "qwen4"
+        needs = {"/api/harvest/start": "harvest", "/api/collect/start": "collect",
+                 "/api/export/run": "pack", "/api/colab/request": "gpu", "/api/train/start": model}
+        missing = _missing_tools()
+        required = missing.get(needs.get(path), [])
+        if path in ("/api/train/start", "/api/colab/model"):
+            required += missing.get("gpu", [])
+        if path == "/api/train/start" and not SFT_JSONL_PATH.is_file():
+            required += missing.get("pack", [])
+        if required:
+            return self._json(409, {"ok": False, "error": "Setup required: " + ", ".join(required)})
+        try:
+            self._control(path, body)
+        except (OSError, subprocess.SubprocessError):
+            self._json(502, {"ok": False, "error": "Could not run the local tool. Check setup and logs."})
+
+    def _control(self, path: str, body: dict):
 
         if path == "/api/export/run":
-            p = subprocess.run([sys.executable, str(TRAIN_DIR / "export_sft.py")], capture_output=True, text=True, timeout=120)
-            self._json(200, {"ok": p.returncode == 0, "output": (p.stdout + "\n" + p.stderr).strip(), "curate": _read_curate_state()})
+            p = subprocess.run(_export_sft_cmd(), capture_output=True, text=True, timeout=120)
+            if p.returncode:
+                print(p.stderr, file=sys.stderr)
+                return self._json(422, {"ok": False, "error": "Packing failed. Check the server terminal."})
+            self._json(200, {"ok": True, "message": "Packed verified lessons", "curate": _read_curate_state()})
             return
 
         if path == "/api/harvest/start":
@@ -1236,58 +1575,19 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             self._json(200, _stop_managed("collect"))
             return
 
-        if path == "/api/colab/request":
-            if not body.get("confirm_billing"):
-                self._json(400, {"ok": False, "error": "Billing confirmation required"})
-                return
-            acc = str(body.get("accelerator") or "WATERFALL").upper()
-            shape = str(body.get("shape") or ("hm" if acc == "A100" else "st"))
-            retries = int(body.get("retries") or 25)
-            backoff = int(body.get("backoff") or 10)
-            colab_py = str(COLAB_PY if COLAB_PY.exists() else sys.executable)
-            adopt_py = STATE_DIR / "adopt_after_request.py"
-            adopt_py.write_text(
-                "import subprocess, sys\n"
-                "from colab_cli.common import state\n"
-                f"restore_py = {str(COLABLLM_SCRIPTS / 'restore.py')!r}\n"
-                "live = list(state.client.list_assignments())\n"
-                "if not live:\n"
-                "    sys.exit(0)\n"
-                "a = live[0]\n"
-                "acc = getattr(getattr(a, 'accelerator', None), 'value', 'G4')\n"
-                "shp = 'hm' if 'HIGH' in str(getattr(getattr(a, 'machine_shape', None), 'name', '')).upper() else 'st'\n"
-                "print(f'[kiln] Adopting allocated {acc} ({shp}) {a.endpoint} as session kiln-g4...', flush=True)\n"
-                "sys.exit(subprocess.call([sys.executable, restore_py, '-n', 'kiln-g4', '--accelerator', acc, '--shape', shp, '--endpoint', a.endpoint, '--min-vram-gib', '70']))\n",
-                encoding="utf-8",
-            )
-            if acc == "WATERFALL":
-                targets_json = json.dumps([
-                    {"accelerator": "G4", "variant": "GPU", "shape": "st"},
-                    {"accelerator": "H100", "variant": "GPU", "shape": "st"},
-                    {"accelerator": "A100", "variant": "GPU", "shape": "hm"},
-                ])
-                req_cmd = (
-                    f'"{colab_py}" "{COLABLLM_SCRIPTS / "colab_vm.py"}" request '
-                    f"--targets-json '{targets_json}' --retries '{retries}' "
-                    f"--backoff '{backoff}' --max-backoff 45 --backoff-mode exponential\n"
-                )
-            else:
-                req_cmd = (
-                    f'"{colab_py}" "{COLABLLM_SCRIPTS / "colab_vm.py"}" request '
-                    f'--accelerator "{acc}" --shape "{shape}" --retries "{retries}" '
-                    f'--backoff "{backoff}" --max-backoff 45 --backoff-mode exponential\n'
-                )
-            req_sh = STATE_DIR / "request_colab_gpu.sh"
-            req_sh.write_text(
-                "#!/usr/bin/env bash\nset -euo pipefail\n"
-                + req_cmd
-                + (f'"{colab_py}" "{adopt_py}"\n' if (COLABLLM_SCRIPTS / "restore.py").exists() else ""),
-                encoding="utf-8",
-            )
-            req_sh.chmod(0o755)
-            res = _start_managed("colab_vm", [str(req_sh)], LOGS_DIR / "colab-vm.log", on_line=lambda ln: _refresh_colab_cache(force=True) if ("REQ_OK" in ln or "[restore]" in ln) else None)
-            self._json(200, res)
-            return
+        if path in ("/api/colab/request", "/api/colab/model", "/api/train/start"):
+            with COMPUTE_LOCK:
+                result = _start_compute(path, body)
+            return self._json(200 if result["ok"] else 409, result)
+
+        if path == "/api/colab/model/stop":
+            with COMPUTE_LOCK:
+                compute = _compute_state()
+                if not compute["active"] or not body.get("recipe") or compute["selected"] != body["recipe"]:
+                    return self._json(409, {"ok": False, "error": "Model session changed. Refresh first."})
+                if not _model_control("stop", {"reason": "manual"}).get("ok"):
+                    return self._json(502, {"ok": False, "error": "Check shutdown in ColabLLM."})
+            return self._json(200, {"ok": True, "message": "Stopping model and VM. Verify billing in Colab."})
 
         if path == "/api/colab/request/stop":
             self._json(200, _stop_managed("colab_vm"))
@@ -1308,25 +1608,24 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
                     "watchdog_enabled": COLAB_CACHE["watchdog_enabled"],
                     "message": f"Idle auto-stop {'enabled (' + str(COLAB_CACHE['idle_timeout_min']) + ' min)' if COLAB_CACHE['watchdog_enabled'] else 'disabled'}",
                 }
+                _save_state(IDLE_SETTINGS, {k: res[k] for k in ("idle_timeout_min", "watchdog_enabled")})
             self._json(200, res)
             return
 
         if path == "/api/colab/terminate":
             ep = str(body.get("endpoint") or "").strip()
-            if ep and COLAB_PY.exists():
+            if ep:
+                if not COLAB_PY.is_file() or not (COLABLLM_SCRIPTS / "colab_vm.py").is_file():
+                    return self._json(409, {"ok": False, "error": "Colab tools unavailable"})
                 p = subprocess.run([str(COLAB_PY), str(COLABLLM_SCRIPTS / "colab_vm.py"), "terminate", "--endpoint", ep], capture_output=True, text=True, timeout=25)
-                out = (p.stdout + "\n" + p.stderr).strip()
+                if p.returncode:
+                    return self._json(502, {"ok": False, "error": "Termination failed. Check Colab."})
             else:
-                out = _terminate_all_colab_vms()
+                if not (COLAB_BIN.is_file() or COLAB_PY.is_file()):
+                    return self._json(409, {"ok": False, "error": "Colab tools unavailable"})
+                _terminate_all_colab_vms()
             _refresh_colab_cache(force=True)
-            self._json(200, {"ok": True, "output": out})
-            return
-
-        if path == "/api/train/start":
-            if not body.get("confirm_billing"):
-                self._json(400, {"ok": False, "error": "Confirm training launch first"})
-                return
-            self._json(200, _launch_g4_training(body))
+            self._json(200, {"ok": True, "message": "Shutdown requested. Verify billing in Colab."})
             return
 
         if path == "/api/train/stop":
@@ -1341,6 +1640,8 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=3030)
     args = ap.parse_args()
+    for stage, tools in _missing_tools().items():
+        print(f"Setup required for {stage}: {', '.join(tools)}. See README.", file=sys.stderr)
 
     # Warm Colab cache & launch 10-min idle auto-stop watchdog in background
     threading.Thread(target=_refresh_colab_cache, kwargs={"force": True}, daemon=True).start()
