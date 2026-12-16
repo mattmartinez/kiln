@@ -1,3 +1,3 @@
 # Claude Code instructions for KILN
 
-Follow [AGENTS.md](AGENTS.md). Before any UI, copy, demo or visual change, read and follow [DESIGN.md](DESIGN.md).
+Follow [AGENTS.md](AGENTS.md). Before you edit any UI code, copy, demo file, or visual asset, read and follow [DESIGN.md](DESIGN.md).
