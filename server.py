@@ -675,36 +675,77 @@ def _launch_g4_training(cfg: dict) -> dict:
     if not SFT_JSONL_PATH.exists():
         return {"ok": False, "error": "No exported sft_kimi_polyglot.jsonl yet"}
 
-    session = (cfg.get("session") or "").strip()
+    session = (cfg.get("session") or "kiln-g4").strip()
+    accelerator = str(cfg.get("accelerator") or "G4").upper()
+    shape = str(cfg.get("shape") or ("hm" if accelerator == "A100" else "st"))
     max_seq = int(cfg.get("max_seq_len") or 32768)
     epochs = int(cfg.get("epochs") or 2)
     lr = str(cfg.get("lr") or "5e-5")
     rank = int(cfg.get("rank") or 32)
     alpha = int(cfg.get("alpha") or 32)
-    grad_accum = int(cfg.get("grad_accum") or 8)
+    grad_accum = int(cfg.get("grad_accum") or 4)
     auto_stop = bool(cfg.get("auto_stop", True))
     run_tag = time.strftime("qwen4-kimi31-%Y%m%d-%H%M")
     out_local = ADAPTERS_DIR / run_tag
     out_local.mkdir(parents=True, exist_ok=True)
     log_path = LOGS_DIR / "g4-train.log"
 
-    sess_flag = f"--session {session}" if session else ""
+    # Write remote Python runner scripts locally so `colab exec -s <session> --timeout 0 -f <file>` works reliably
+    prep_py = STATE_DIR / "g4_step1_prep.py"
+    prep_py.write_text(
+        "import subprocess, sys\n"
+        "subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', '-U', "
+        "'transformers', 'safetensors', 'accelerate', 'huggingface_hub', 'sentencepiece'])\n"
+        "import torch\n"
+        "print(f'GPU: {torch.cuda.get_device_name(0)} | VRAM: {torch.cuda.get_device_properties(0).total_memory/1e9:.1f} GB', flush=True)\n",
+        encoding="utf-8",
+    )
+    train_exec_py = STATE_DIR / "g4_step3_train.py"
+    train_exec_py.write_text(
+        "import subprocess, sys\n"
+        f"cmd = [sys.executable, '-u', '/content/train_lora.py', "
+        f"'--dataset', '/content/sft_kimi_polyglot.jsonl', "
+        f"'--output-dir', '/content/out', "
+        f"'--max-seq-len', '{max_seq}', "
+        f"'--epochs', '{epochs}', "
+        f"'--lr', '{lr}', "
+        f"'--rank', '{rank}', "
+        f"'--alpha', '{alpha}', "
+        f"'--grad-accum', '{grad_accum}']\n"
+        "p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+        "for line in p.stdout:\n"
+        "    print(line, end='', flush=True)\n"
+        "sys.exit(p.wait())\n",
+        encoding="utf-8",
+    )
+
+    colab_py = str(COLAB_PY if COLAB_PY.exists() else sys.executable)
+    restore_py = COLABLLM_SCRIPTS / "restore.py"
+    adopt_block = (
+        f'"{colab_py}" "{restore_py}" -n "{session}" --accelerator "{accelerator}" --shape "{shape}" --min-vram-gib 70\n'
+        if restore_py.exists()
+        else f'echo "Using existing colab session {session}"\n'
+    )
+
     script = f"""#!/usr/bin/env bash
 set -euo pipefail
 COLAB="{COLAB_BIN}"
-echo "=== [1/5] Installing transformers/safetensors/accelerate on Colab G4 ==="
-"$COLAB" exec {sess_flag} "import subprocess; subprocess.check_call(['pip','install','-q','-U','transformers','safetensors','accelerate','huggingface_hub'])"
+SESSION="{session}"
+echo "=== [0/5] Adopting / verifying Colab {accelerator} session ($SESSION) ==="
+{adopt_block}
+echo "=== [1/5] Installing transformers/safetensors/accelerate on Colab {accelerator} ==="
+"$COLAB" exec -s "$SESSION" --timeout 0 -f "{prep_py}"
 echo "=== [2/5] Uploading train_lora.py + sft_kimi_polyglot.jsonl ==="
-"$COLAB" upload {sess_flag} "{TRAIN_DIR / 'train_lora.py'}" /content/train_lora.py
-"$COLAB" upload {sess_flag} "{SFT_JSONL_PATH}" /content/sft_kimi_polyglot.jsonl
-echo "=== [3/5] Running BF16 LoRA training (r={rank}, alpha={alpha}, max_seq={max_seq}, epochs={epochs}, lr={lr}) ==="
-"$COLAB" exec {sess_flag} "import subprocess, sys; p=subprocess.Popen(['python3','-u','/content/train_lora.py','--dataset','/content/sft_kimi_polyglot.jsonl','--output-dir','/content/out','--max-seq-len','{max_seq}','--epochs','{epochs}','--lr','{lr}','--rank','{rank}','--alpha','{alpha}','--grad-accum','{grad_accum}'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True); [print(l, end='', flush=True) for l in p.stdout]; sys.exit(p.wait())"
+"$COLAB" upload -s "$SESSION" "{TRAIN_DIR / 'train_lora.py'}" /content/train_lora.py
+"$COLAB" upload -s "$SESSION" "{SFT_JSONL_PATH}" /content/sft_kimi_polyglot.jsonl
+echo "=== [3/5] Running BF16 LoRA training (r={rank}, alpha={alpha}, max_seq={max_seq}, epochs={epochs}, lr={lr}, ga={grad_accum}) ==="
+"$COLAB" exec -s "$SESSION" --timeout 0 -f "{train_exec_py}"
 echo "=== [4/5] Downloading finished adapter_bf16.safetensors + PEFT files ==="
-"$COLAB" download {sess_flag} /content/out/adapter_bf16.safetensors "{out_local / 'adapter_bf16.safetensors'}"
-"$COLAB" download {sess_flag} /content/out/adapter_model.safetensors "{out_local / 'adapter_model.safetensors'}"
-"$COLAB" download {sess_flag} /content/out/adapter_config.json "{out_local / 'adapter_config.json'}"
+"$COLAB" download -s "$SESSION" /content/out/adapter_bf16.safetensors "{out_local / 'adapter_bf16.safetensors'}"
+"$COLAB" download -s "$SESSION" /content/out/adapter_model.safetensors "{out_local / 'adapter_model.safetensors'}"
+"$COLAB" download -s "$SESSION" /content/out/adapter_config.json "{out_local / 'adapter_config.json'}"
 echo "ADAPTER_READY {out_local / 'adapter_bf16.safetensors'}"
-{"echo '=== [5/5] Auto-stopping Colab G4 to halt billing ==='; \"$COLAB\" stop --all" if auto_stop else "echo '=== [5/5] Keeping Colab G4 alive (auto_stop=false) ==='"}
+{"echo '=== [5/5] Auto-stopping Colab session to halt billing ==='; \"$COLAB\" stop -s \"$SESSION\"" if auto_stop else "echo '=== [5/5] Keeping Colab VM alive (auto_stop=false) ==='"}
 echo "=== G4 FOUNDRY JOB COMPLETE ==="
 """
     runner = STATE_DIR / "run_g4_train.sh"
