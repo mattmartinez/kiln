@@ -326,6 +326,21 @@
     font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
     background: #070605; white-space: pre-wrap; word-break: break-word;
   }
+  .log-row {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.035);
+    line-height: 1.45;
+  }
+  .log-tag {
+    flex: none; font-size: 10px; font-weight: 800; letter-spacing: 0.06em;
+    padding: 2px 7px; border-radius: 4px; text-transform: uppercase;
+  }
+  .log-tag.try { background: var(--cyan-soft); color: var(--cyan); }
+  .log-tag.busy { background: var(--gold-soft); color: var(--gold); }
+  .log-tag.ok { background: var(--green-soft); color: var(--green); }
+  .log-tag.err { background: var(--red-soft); color: var(--red); }
+  .log-tag.step { background: var(--ember-soft); color: var(--ember); }
+  .log-tag.hdr { background: rgba(255,107,26,0.22); color: #ffb085; }
   .ev-pass { color: var(--green); }
   .ev-warn { color: var(--gold); }
   .ev-err { color: var(--red); }
@@ -728,6 +743,63 @@ function populateRawSelect() {
   sel.innerHTML = opts.map(([v, lbl]) => `<option value="${esc(v)}" ${RAW_SRC===v?'selected':''}>${esc(lbl)}</option>`).join('');
 }
 
+function formatRichLogEvent(e) {
+  const txt = String(e.text || '').trim();
+  const row = (cls, tag, msg, sub='') =>
+    `<div class="log-row"><span class="log-tag ${cls}">${tag}</span><span style="color:var(--text);">${msg}${sub ? ` <span style="color:var(--muted);">${sub}</span>` : ''}</span></div>`;
+
+  if (txt.startsWith('REQ_ATTEMPT ')) {
+    try {
+      const d = JSON.parse(txt.slice(12));
+      const shape = d.shape === 'hm' ? 'High-RAM' : 'Standard';
+      return row('try', `TRY ${d.attempt}/${d.max_attempts}`,
+        `Requesting <strong>${esc(d.accelerator)}</strong> (${shape})`,
+        d.target_total > 1 ? `· waterfall target ${(d.target_idx||0)+1} of ${d.target_total}` : '');
+    } catch {}
+  }
+  if (txt.startsWith('REQ_WAIT ')) {
+    try {
+      const d = JSON.parse(txt.slice(9));
+      const em = String(d.error || '');
+      const httpM = em.match(/HTTP\s+(\d{3})/);
+      const reason = httpM ? `HTTP ${httpM[1]} (no free capacity)` : em.slice(0, 80);
+      return row('busy', 'BUSY',
+        `<strong>${esc(d.accelerator)}</strong> unavailable — ${esc(reason)}`,
+        `· next check in ${d.delay_s}s`);
+    } catch {}
+  }
+  if (txt.startsWith('REQ_OK ')) {
+    try {
+      const d = JSON.parse(txt.slice(7));
+      return row('ok', '✓ ALLOCATED',
+        `<strong>${esc(d.accelerator)}</strong> GPU assigned!`,
+        `endpoint ${esc(d.endpoint)} · shape ${esc(d.granted_shape || d.shape)}`);
+    } catch {}
+  }
+  if (txt.startsWith('REQ_FAIL ') || txt.startsWith('REQ_CANCELLED')) {
+    return row('err', '✗ STOPPED', esc(txt.replace(/^REQ_FAIL\s*/, '')));
+  }
+  if (txt.startsWith('[restore]') || txt.startsWith('[kiln]') || txt.startsWith('PROBE ')) {
+    return row('ok', '✓ SESSION', esc(txt.replace(/^\[(restore|kiln)\]\s*/, '')));
+  }
+  if (txt.startsWith('=== ') && txt.endsWith(' ===')) {
+    return row('hdr', 'PHASE', `<strong>${esc(txt.replace(/^=+\s*|\s*=+$/g, ''))}</strong>`);
+  }
+  const lm = txt.match(/ep=(\d+\/\d+)\s+step=\s*(\d+\/\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB\s+elapsed=(\d+)s/);
+  if (lm) {
+    return row('step', `STEP ${lm[2]}`,
+      `Epoch <strong>${lm[1]}</strong> · Loss <strong style="color:var(--ember);">${lm[3]}</strong>`,
+      `· grad ${lm[4]} · lr ${lm[5]} · VRAM ${lm[6]} GB · ${fmtDur(+lm[7])}`);
+  }
+  if (txt.startsWith('[SAVED]') || txt.startsWith('ADAPTER_READY')) {
+    return row('ok', '✓ SAVED', esc(txt));
+  }
+  if (/error|traceback|failed|oom|exception/i.test(txt)) {
+    return row('err', 'ERROR', esc(txt));
+  }
+  return `<div class="ev-${esc(e.kind||'info')}" style="padding:2px 0;">${esc(txt)}</div>`;
+}
+
 async function loadStep4Log() {
   const box = document.getElementById('step4-log-box');
   if (!box) return;
@@ -742,7 +814,7 @@ async function loadStep4Log() {
       return;
     }
     const atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
-    box.innerHTML = evs.map(e => `<div class="ev-${esc(e.kind||'info')}">${esc(e.text)}</div>`).join('');
+    box.innerHTML = evs.map(formatRichLogEvent).join('');
     if (atBottom) box.scrollTop = box.scrollHeight;
   } catch {}
 }
@@ -762,7 +834,7 @@ async function loadRawLogs() {
     const box = document.getElementById('raw-box');
     const evs = d.events || [];
     if (!evs.length) { box.innerHTML = '<span class="ev-info">No log output yet for this stream.</span>'; return; }
-    box.innerHTML = evs.map(e => `<div class="ev-${esc(e.kind||'info')}">${esc(e.text)}</div>`).join('');
+    box.innerHTML = evs.map(formatRichLogEvent).join('');
     box.scrollTop = box.scrollHeight;
   } catch {}
 }
