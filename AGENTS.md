@@ -1,3 +1,3 @@
 # Agent instructions for KILN
 
-Before changing any UI, user-facing copy, chart, demo or visual asset, **read and follow [DESIGN.md](DESIGN.md)**. It defines KILN's Signal Industrial / Process Control style and review checklist. Apply it to both the local console and the public demo. Existing styling that conflicts with the guide is not a precedent.
+Before you edit any UI code, user-facing copy, chart, demo file, or screenshot, read and follow [DESIGN.md](DESIGN.md). It defines KILN's visual tokens, layout rules, and pre-ship review checklist for both `index.html` and `docs/index.html`. Existing styles that conflict with [DESIGN.md](DESIGN.md) are not a precedent.
