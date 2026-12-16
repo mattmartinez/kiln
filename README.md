@@ -79,8 +79,8 @@ Missing tools are listed at startup and beside affected controls. Keep the conso
 Grab the latest packaged tarball or zip from [Releases](https://github.com/mattmartinez/kiln/releases/latest):
 
 ```bash
-tar -xzf kiln-v0.2.0.tar.gz
-cd kiln-v0.2.0
+tar -xzf kiln-v0.2.1.tar.gz
+cd kiln-v0.2.1
 python3 server.py --host 127.0.0.1 --port 3030
 ```
 

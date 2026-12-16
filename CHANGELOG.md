@@ -2,10 +2,11 @@
 
 All notable changes to **KILN** are documented in this file.
 
-## [Unreleased]
+## [v0.2.1] — 2026-12-16
 
 - Requesting Colab hardware now renders the attempt log newest-first with a round progress bar, tier index (`1/3`), and explicit HTTP `503`/`429` reasons so refreshes immediately show the active attempt without scrolling.
 - **Stop VM when finished** in Step 4 defaults to unchecked (`auto_stop: false`) so multi-student runs can reuse the same VM while the 10-minute idle shutdown timer guards against forgotten VMs.
+- Added an Azimuth-styled bordered **GitHub ↗** button to the bottom console footer bar.
 - Updated `README.md` with walkthrough screenshots covering Colab compute, Find Bugs, Record Teacher Traces, and Train Setup.
 
 ## [v0.2.0] — 2026-12-16

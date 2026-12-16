@@ -505,7 +505,7 @@ label.device .num:last-child{grid-column:-2}
   body[data-demo] #mode{display:block;color:var(--ember);font-size:10px}
   body[data-demo] #view-name{display:none}
   main.wrap{margin-left:var(--nav);width:calc(100% - var(--nav))}
-  .console-nav{position:fixed;inset:var(--header) auto 24px 0;width:var(--nav);border-right:1px solid var(--control);display:flex;flex-direction:column;background:var(--bg);overflow:auto}
+  .console-nav{position:fixed;inset:var(--header) auto 30px 0;width:var(--nav);border-right:1px solid var(--control);display:flex;flex-direction:column;background:var(--bg);overflow:auto}
   .console-nav .command{display:block;text-transform:uppercase;font-size:10px;letter-spacing:.18em;padding:16px 12px 6px;color:var(--quiet)}
   .rail{display:flex;flex-direction:column;margin:0;border:0}
   .rail button,.console-nav #compute-nav{display:grid;grid-template-columns:2ch 1fr auto;gap:9px;padding:9px 10px;align-items:center;text-align:left;background:none;border:0;border-left:2px solid transparent;white-space:normal}
@@ -519,8 +519,10 @@ label.device .num:last-child{grid-column:-2}
   .local-rig{margin-top:auto;border-top:1px solid var(--border);padding:12px;font-size:11px;color:var(--muted)}
   .local-rig .eyebrow{margin-bottom:8px;display:block}
   .local-rig p{margin:6px 0}
-  .console-foot{position:fixed;inset:auto 0 0;display:flex;align-items:center;gap:16px;border-top:1px solid var(--ember);background:var(--surface);height:24px;padding:0 12px;z-index:3;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
-  .console-foot span:last-child{margin-left:auto}
+  .console-foot{position:fixed;inset:auto 0 0;display:flex;align-items:center;gap:16px;border-top:1px solid var(--ember);background:var(--surface);height:30px;padding:0 12px;z-index:3;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .console-foot .foot-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .console-foot .foot-btn{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:3px 9px;border:1px solid color-mix(in srgb,var(--ember) 45%,var(--border));background:var(--bg);color:var(--text);text-decoration:none;font-size:10px;letter-spacing:.12em;line-height:1;white-space:nowrap}
+  .console-foot .foot-btn:hover,.console-foot .foot-btn:focus-visible{border-color:var(--ember);background:var(--orange-fill);color:var(--ember)}
   .console-foot strong::before{content:'';display:inline-block;width:7px;height:7px;background:var(--ember);margin-right:6px}
   .telemetry{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-bottom:1px solid var(--control);background:var(--surface)}
   .telemetry>div{padding:8px 12px;border-right:1px solid var(--border)}
@@ -595,7 +597,7 @@ label.device .num:last-child{grid-column:-2}
 <header class="top"><div class="wrap split">
   <div class="row brand-wrap">
     <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 4h7v24H2zM12 15 21 4h9L19 16l11 12h-9L12 17zM12 21l6 7h-6z"/></svg>
-    <span class="brand">KILN</span><small id="version">v0.2.0</small>
+    <span class="brand">KILN</span><small id="version">v0.2.1</small>
     <div><span class="desktop" id="view-name">KILN</span><span class="eyebrow" id="mode">Local console</span><strong id="job-state" role="status"></strong></div>
   </div>
   <div class="row tools"><select hidden id="replays" aria-label="Choose a replay"><option value="qwen4">Qwen4 · 95</option><option value="inkling">Inkling · 81</option><option value="waterfall">GPU request</option><option value="workers">Workers</option><option value="done">Completed</option></select>
@@ -803,7 +805,7 @@ label.device .num:last-child{grid-column:-2}
   </section>
   </div>
 </main>
-<footer class="console-foot"><strong class="accent" id="build-label"></strong><span id="connection"></span><span id="footer-summary"></span><span>Capacity confirmed on request</span></footer>
+<footer class="console-foot"><strong class="accent" id="build-label"></strong><span id="connection"></span><span id="footer-summary"></span><span class="foot-right"><span>Capacity confirmed on request</span><a class="foot-btn" href="https://github.com/mattmartinez/kiln" target="_blank" rel="noopener noreferrer">GitHub ↗</a></span></footer>
 <dialog id="sku-catalog" aria-labelledby="sku-title" aria-describedby="sku-note">
   <div class="split pad"><h2 id="sku-title">Model SKUs</h2><button data-close>Close</button></div>
   <div class="pad stack tight">
