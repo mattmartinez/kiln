@@ -132,7 +132,22 @@ def _refresh_colab_cache(force: bool = False) -> dict:
         err = str(e)
 
     try:
-        if COLAB_BIN.exists():
+        if COLAB_PY.exists():
+            probe_code = (
+                "import json\n"
+                "from colab_cli.common import state\n"
+                "out = []\n"
+                "for a in state.client.list_assignments():\n"
+                "    acc = getattr(getattr(a, 'accelerator', None), 'value', '?')\n"
+                "    shp = getattr(getattr(a, 'machine_shape', None), 'name', '?')\n"
+                "    out.append(f'{acc} ({shp}) · {a.endpoint}')\n"
+                "print('LIVE_ASSIGN ' + json.dumps(out))\n"
+            )
+            r = subprocess.run([str(COLAB_PY), "-c", probe_code], capture_output=True, text=True, timeout=15)
+            for ln in r.stdout.splitlines():
+                if ln.startswith("LIVE_ASSIGN "):
+                    assignments = json.loads(ln[len("LIVE_ASSIGN "):])
+        elif COLAB_BIN.exists():
             r = subprocess.run([str(COLAB_BIN), "sessions"], capture_output=True, text=True, timeout=12)
             for ln in r.stdout.splitlines():
                 s = ln.strip()
@@ -693,16 +708,20 @@ def _launch_g4_training(cfg: dict) -> dict:
     # Write remote Python runner scripts locally so `colab exec -s <session> --timeout 0 -f <file>` works reliably
     prep_py = STATE_DIR / "g4_step1_prep.py"
     prep_py.write_text(
-        "import subprocess, sys\n"
+        "import os, subprocess, sys\n"
+        "os.environ['HF_HUB_ENABLE_HF_TRANSFER'] = '1'\n"
         "subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', '-U', "
-        "'transformers', 'safetensors', 'accelerate', 'huggingface_hub', 'sentencepiece'])\n"
-        "import torch\n"
-        "print(f'GPU: {torch.cuda.get_device_name(0)} | VRAM: {torch.cuda.get_device_properties(0).total_memory/1e9:.1f} GB', flush=True)\n",
+        "'transformers>=5.27.1', 'safetensors', 'accelerate', 'huggingface_hub', 'sentencepiece', 'tiktoken', 'hf_transfer'])\n"
+        "import torch, transformers\n"
+        "print(f'GPU: {torch.cuda.get_device_name(0)} | VRAM: {torch.cuda.get_device_properties(0).total_memory/1e9:.1f} GB | transformers={transformers.__version__}', flush=True)\n",
         encoding="utf-8",
     )
     train_exec_py = STATE_DIR / "g4_step3_train.py"
     train_exec_py.write_text(
-        "import subprocess, sys\n"
+        "import os, subprocess, sys\n"
+        "env = dict(os.environ)\n"
+        "env['HF_HUB_ENABLE_HF_TRANSFER'] = '1'\n"
+        "env['PYTORCH_CUDA_ALLOC_CONF'] = 'expandable_segments:True'\n"
         f"cmd = [sys.executable, '-u', '/content/train_lora.py', "
         f"'--dataset', '/content/sft_kimi_polyglot.jsonl', "
         f"'--output-dir', '/content/out', "
@@ -712,7 +731,7 @@ def _launch_g4_training(cfg: dict) -> dict:
         f"'--rank', '{rank}', "
         f"'--alpha', '{alpha}', "
         f"'--grad-accum', '{grad_accum}']\n"
-        "p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)\n"
+        "p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)\n"
         "for line in p.stdout:\n"
         "    print(line, end='', flush=True)\n"
         "sys.exit(p.wait())\n",
@@ -1054,27 +1073,46 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             shape = str(body.get("shape") or ("hm" if acc == "A100" else "st"))
             retries = int(body.get("retries") or 25)
             backoff = int(body.get("backoff") or 12)
-            cmd = [
-                str(COLAB_PY if COLAB_PY.exists() else sys.executable),
-                str(COLABLLM_SCRIPTS / "colab_vm.py"),
-                "request", "--accelerator", acc, "--shape", shape,
-                "--retries", str(retries), "--backoff", str(backoff),
-                "--max-backoff", "45", "--backoff-mode", "exponential",
-            ]
-            res = _start_managed("colab_vm", cmd, LOGS_DIR / "colab-vm.log")
+            colab_py = str(COLAB_PY if COLAB_PY.exists() else sys.executable)
+            req_sh = STATE_DIR / "request_colab_gpu.sh"
+            req_sh.write_text(
+                "#!/usr/bin/env bash\nset -euo pipefail\n"
+                f'"{colab_py}" "{COLABLLM_SCRIPTS / "colab_vm.py"}" request '
+                f'--accelerator "{acc}" --shape "{shape}" --retries "{retries}" '
+                f'--backoff "{backoff}" --max-backoff 45 --backoff-mode exponential\n'
+                + (
+                    f'"{colab_py}" "{COLABLLM_SCRIPTS / "restore.py"}" -n kiln-g4 --accelerator "{acc}" --shape "{shape}" --min-vram-gib 70\n'
+                    if (COLABLLM_SCRIPTS / "restore.py").exists() else ""
+                ),
+                encoding="utf-8",
+            )
+            req_sh.chmod(0o755)
+            res = _start_managed("colab_vm", [str(req_sh)], LOGS_DIR / "colab-vm.log", on_line=lambda ln: _refresh_colab_cache(force=True) if ("REQ_OK" in ln or "[restore]" in ln) else None)
             self._json(200, res)
             return
 
         if path == "/api/colab/terminate":
             ep = str(body.get("endpoint") or "").strip()
+            outs = []
             if ep and COLAB_PY.exists():
                 p = subprocess.run([str(COLAB_PY), str(COLABLLM_SCRIPTS / "colab_vm.py"), "terminate", "--endpoint", ep], capture_output=True, text=True, timeout=25)
-                out = (p.stdout + "\n" + p.stderr).strip()
+                outs.append((p.stdout + "\n" + p.stderr).strip())
             else:
-                p = subprocess.run([str(COLAB_BIN), "stop", "--all"], capture_output=True, text=True, timeout=25)
-                out = (p.stdout + "\n" + p.stderr).strip()
+                if COLAB_PY.exists():
+                    # Terminate every server-truth assignment directly so no orphaned VM keeps billing
+                    term_code = (
+                        "from colab_cli.common import state\n"
+                        "for a in list(state.client.list_assignments()):\n"
+                        "    print('TERMINATING', a.endpoint)\n"
+                        "    state.client.unassign(a.endpoint)\n"
+                    )
+                    p1 = subprocess.run([str(COLAB_PY), "-c", term_code], capture_output=True, text=True, timeout=25)
+                    outs.append((p1.stdout + "\n" + p1.stderr).strip())
+                if COLAB_BIN.exists():
+                    p2 = subprocess.run([str(COLAB_BIN), "stop", "--all"], capture_output=True, text=True, timeout=25)
+                    outs.append((p2.stdout + "\n" + p2.stderr).strip())
             _refresh_colab_cache(force=True)
-            self._json(200, {"ok": p.returncode == 0, "output": out})
+            self._json(200, {"ok": True, "output": "\n".join(x for x in outs if x)})
             return
 
         if path == "/api/train/start":
