@@ -516,6 +516,8 @@ let RAW_SRC = 'collect_batch';
 let STEP4_LOG = 'colab_vm'; // 'colab_vm' | 'g4_train'
 let COLAB_CFG = { acc: 'WATERFALL', ret: 25 };
 let TRAIN_CFG = { base: 'Qwen/Qwen4-35B-A3B', ep: 2, lr: '5e-5', ga: 4, seq: 16384, autoStop: true };
+let STEP4_GLOSSARY_OPEN = false;
+let TRACE_MODAL_DATA = null;
 let BUG_SEARCH = '';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -805,15 +807,18 @@ function formatRichLogEvent(e) {
   }
   const mm = txt.match(/MICRO\s+ep=(\S+)\s+micro=(\S+)\s+step=(\d+\/\d+)\s+lesson=(\S+)\s+lang=(\S+)\s+tokens=(\d+)\s+tok_s=(\d+)\s+vram=([0-9.]+\/[0-9.]+GB)\s+util=(\d+)\s+temp=(\d+)\s+loss=([0-9.]+)/);
   if (mm) {
+    const rawId = mm[4];
+    const baseId = rawId.replace(/#w\d+$/, '');
+    const shortName = rawId.replace(/^train_[a-z]+_/, '');
     return row('try', `MICRO ${mm[2]}`,
-      `<strong>${esc(mm[4].replace(/^train_[a-z]+_/, ''))}</strong> (${esc(mm[5])}, ${fmtK(+mm[6])} tok) · <strong style="color:var(--ember);">${fmtK(+mm[7])} tok/s</strong>`,
+      `<a href="#" onclick="openLessonModal('${esc(baseId)}','${esc(shortName)}');return false;" style="color:var(--text);text-decoration:underline;text-decoration-color:rgba(255,140,66,0.45);text-underline-offset:3px;font-weight:700;" title="Click to view Kimi's exact thinking trace for this lesson">${esc(shortName)}</a> (${esc(mm[5])}, ${Number(mm[6]).toLocaleString()} tok) · <strong style="color:var(--ember);">${Number(mm[7]).toLocaleString()} tok/s</strong>`,
       `· loss ${mm[11]} · VRAM ${mm[8]} · GPU ${mm[9]}% ${mm[10]}°C`);
   }
   const lm = txt.match(/ep=(\d+\/\d+)\s+step=\s*(\d+\/\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?/);
   if (lm) {
     return row('step', `STEP ${lm[2]}`,
-      `Epoch <strong>${lm[1]}</strong> · Loss <strong style="color:var(--ember);">${lm[3]}</strong>${lm[7] ? ` · <strong>${fmtK(+lm[7])} tok/s</strong>` : ''}`,
-      `· grad ${lm[4]} · VRAM ${lm[6]} GB · ${fmtDur(+lm[8])}${lm[9] ? ` · ETA ${fmtDur(+lm[9])}` : ''}`);
+      `Epoch <strong>${lm[1]}</strong> · Loss <strong style="color:var(--ember);">${lm[3]}</strong>${lm[7] ? ` · <strong>${Number(lm[7]).toLocaleString()} tok/s</strong>` : ''}`,
+      `· grad ${lm[4]} · lr ${lm[5]} · VRAM ${lm[6]} GB · ${fmtDur(+lm[8])}${lm[9] ? ` · ETA ${fmtDur(+lm[9])}` : ''}`);
   }
   if (txt.startsWith('[SAVED]') || txt.startsWith('ADAPTER_READY')) {
     return row('ok', '✓ SAVED', esc(txt));
@@ -872,6 +877,70 @@ async function inspectTrace(tid) {
     TRACE_DATA = await r.json();
     renderStage();
   } catch (e) { toast('Failed to load trace: ' + e); }
+}
+
+async function openLessonModal(baseId, label) {
+  let modal = document.getElementById('lesson-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'lesson-modal';
+    modal.className = 'modal-bg';
+    modal.onclick = (ev) => { if (ev.target === modal) modal.classList.remove('open'); };
+    modal.innerHTML = `
+      <div class="modal" style="max-width:860px;max-height:86vh;display:flex;flex-direction:column;">
+        <div class="modal-hd" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <div style="font-size:11px;color:var(--ember);font-weight:700;letter-spacing:0.06em;">KIMI K3.1 PRO · TRAINING LESSON TRACE</div>
+            <h3 id="lm-title" style="margin:2px 0 0;">Loading lesson…</h3>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn secondary sm" id="lm-open-step3">Open in Step 3</button>
+            <button class="btn secondary sm" onclick="document.getElementById('lesson-modal').classList.remove('open')">Close</button>
+          </div>
+        </div>
+        <div id="lm-body" class="modal-bd" style="overflow-y:auto;flex:1;padding:16px 20px;">Loading Kimi's exact thinking &amp; tool calls…</div>
+      </div>`;
+    document.body.appendChild(modal);
+  }
+  document.getElementById('lm-title').textContent = label || baseId;
+  document.getElementById('lm-open-step3').onclick = () => { modal.classList.remove('open'); inspectTrace(baseId); };
+  const bodyEl = document.getElementById('lm-body');
+  bodyEl.innerHTML = '<div style="color:var(--muted);padding:16px 0;">Loading Kimi’s verified 2/2 thinking trace…</div>';
+  modal.classList.add('open');
+  try {
+    const r = await fetch('/api/trace/' + encodeURIComponent(baseId));
+    const d = await r.json();
+    if (!d || !d.record) {
+      bodyEl.innerHTML = `<div style="color:var(--muted);">${esc((d && d.error) || 'Trace not found')}</div>`;
+      return;
+    }
+    const msgs = d.record.messages || [];
+    const nAsst = msgs.filter(m => m.role === 'assistant').length;
+    const nThink = msgs.filter(m => m.reasoning_content).length;
+    const header = `<div style="font-size:12px;color:var(--muted);margin-bottom:12px;">
+      <span class="badge ${esc(d.record.lang||'python')}" style="margin-right:6px;">${esc((d.record.lang||'').toUpperCase())}</span>
+      <strong>${msgs.length}</strong> messages · <strong>${nAsst}</strong> trained assistant turns · <strong>${nThink}</strong> raw thinking blocks · green turns teach the student, gray turns are masked context.
+    </div>`;
+    const turns = msgs.slice(0, 40).map((m, idx) => {
+      const isAsst = m.role === 'assistant';
+      const roleLbl = m.role === 'system' ? 'System Setup' : m.role === 'user' ? 'Bug Report' : m.role === 'assistant' ? 'Kimi Thinking & Action' : `Tool Output (${m.name || 'tool'})`;
+      const tag = isAsst ? '<span class="badge saved">TRAINED</span>' : '<span class="badge skip">Context</span>';
+      let b = '';
+      if (m.reasoning_content) b += `<div style="color:var(--cyan);font-size:11px;font-weight:700;margin-top:8px;">KIMI THINKING:</div><pre class="turn-pre">${esc(m.reasoning_content.slice(0, 1800))}</pre>`;
+      if (m.tool_calls && m.tool_calls.length) b += `<div style="color:var(--ember);font-size:11px;font-weight:700;margin-top:8px;">TOOL CALLS:</div><pre class="turn-pre">${esc(JSON.stringify(m.tool_calls, null, 2).slice(0, 1200))}</pre>`;
+      if (m.content) b += `<pre class="turn-pre">${esc(String(m.content).slice(0, 1200))}</pre>`;
+      return `<div class="turn-box ${isAsst?'trained':'context'}"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><strong>#${idx+1} · ${roleLbl}</strong>${tag}</div>${b}</div>`;
+    }).join('');
+    bodyEl.innerHTML = header + turns;
+  } catch (e) {
+    bodyEl.innerHTML = `<div style="color:var(--red);">Failed to load trace: ${esc(String(e))}</div>`;
+  }
+}
+
+function toggleStep4Glossary() {
+  STEP4_GLOSSARY_OPEN = !STEP4_GLOSSARY_OPEN;
+  renderStage();
+  loadStep4Log();
 }
 
 function renderTopHUD() {
@@ -1444,17 +1513,19 @@ function renderTrainStep() {
 
     <div class="grid-3 mt">
       <div class="card"><div class="card-bd">
-        <div style="font-size:11.5px;color:var(--muted);">Active Lesson on GPU (1 job · 46 lessons)</div>
+        <div style="font-size:11.5px;color:var(--muted);">Active Lesson on GPU (click to inspect Kimi trace)</div>
         <div style="font-size:15px;font-weight:700;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-          ${tr.current_lesson ? `<span class="badge ${esc(tr.current_lang||'python')}" style="margin-right:6px;">${esc((tr.current_lang||'').toUpperCase())}</span>${esc(tr.current_lesson.replace(/^train_[a-z]+_/,''))}` : (tr.status==='running' ? 'Loading model onto GPU…' : 'Idle')}
+          ${tr.current_lesson
+            ? `<a href="#" onclick="openLessonModal('${esc(tr.current_lesson.replace(/#w\d+$/,''))}','${esc(tr.current_lesson.replace(/^train_[a-z]+_/,''))}');return false;" style="color:var(--text);text-decoration:underline;text-decoration-color:rgba(255,140,66,0.45);text-underline-offset:3px;"><span class="badge ${esc(tr.current_lang||'python')}" style="margin-right:6px;">${esc((tr.current_lang||'').toUpperCase())}</span>${esc(tr.current_lesson.replace(/^train_[a-z]+_/,''))}</a>`
+            : (tr.status==='running' ? 'Loading model onto GPU…' : 'Idle')}
         </div>
         <div class="mono" style="font-size:12px;color:var(--muted);margin-top:4px;">
-          Step <strong>${tr.current_step||0}/${tr.total_steps||'?'}</strong> ${tr.current_micro ? `· micro ${tr.current_micro}` : ''} ${tr.eta_s!=null ? `· ETA <strong>${fmtDur(tr.eta_s)}</strong>` : ''}
+          Step <strong>${tr.current_step||0}/${tr.total_steps||'?'}</strong>${tr.total_steps ? ` (${Math.round(100*(tr.current_step||0)/tr.total_steps)}%)` : ''} ${tr.current_micro ? `· micro ${tr.current_micro}` : ''} ${tr.eta_s!=null ? `· ETA <strong>${fmtDur(tr.eta_s)}</strong>` : ''}
         </div>
       </div></div>
       <div class="card"><div class="card-bd">
         <div style="font-size:11.5px;color:var(--muted);">Live Training Throughput</div>
-        <div class="mono" style="font-size:22px;font-weight:700;color:var(--ember);margin-top:4px;">${tr.tok_s ? fmtK(tr.tok_s) + ' tok/s' : '--'}</div>
+        <div class="mono" style="font-size:22px;font-weight:700;color:var(--ember);margin-top:4px;">${tr.tok_s ? Number(tr.tok_s).toLocaleString() + ' tok/s' : '--'}</div>
         <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px;">
           ${tr.points.length ? `Loss <strong>${tr.points[tr.points.length-1].loss.toFixed(4)}</strong> (start ${tr.points[0].loss.toFixed(4)})` : (tr.last_loss != null ? `Micro Loss <strong>${tr.last_loss.toFixed(4)}</strong>` : 'Waiting for first micro-step…')}
         </div>
@@ -1474,9 +1545,18 @@ function renderTrainStep() {
           <span>Live Step 4 Output</span>
           <button class="btn ${STEP4_LOG==='colab_vm'?'':'secondary'} sm" onclick="setStep4Log('colab_vm')">GPU Grab Log ${(s.managed && s.managed.colab_vm && s.managed.colab_vm.running)?'●':''}</button>
           <button class="btn ${STEP4_LOG==='g4_train'?'':'secondary'} sm" onclick="setStep4Log('g4_train')">Training Log ${(s.managed && s.managed.g4_train && s.managed.g4_train.running)?'●':''}</button>
+          <button class="btn secondary sm" onclick="toggleStep4Glossary()">${STEP4_GLOSSARY_OPEN ? 'Hide Metric Guide ▲' : 'What do Epoch, Loss &amp; Grad mean? ▼'}</button>
         </div>
         <span id="step4-log-meta" class="mono sub"></span>
       </div>
+      ${STEP4_GLOSSARY_OPEN ? `
+        <div style="padding:12px 16px;background:rgba(255,140,66,0.05);border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px 16px;font-size:12.5px;line-height:1.45;">
+          <div><strong style="color:var(--ember);">Epoch (e.g. 1/2)</strong><br><span style="color:var(--muted);">One full pass through all 46 Kimi lessons (189 windows). <strong>2 epochs</strong> = studying the textbook twice so it absorbs Kimi’s debugging habits without rote memorization.</span></div>
+          <div><strong style="color:var(--ember);">Loss (e.g. 1.44 → 1.05)</strong><br><span style="color:var(--muted);">How surprised the student is by Kimi’s next thinking or code token. <strong>Lower = closer to Kimi.</strong> Starting ~1.4 and trending down toward ~0.7–1.0 is healthy; below ~0.3 risks overfitting.</span></div>
+          <div><strong style="color:var(--cyan);">MICRO (1/4) vs STEP (22/95)</strong><br><span style="color:var(--muted);">Each <strong>MICRO</strong> reads 1 lesson chunk (up to 16K tokens). Every 4 micros (<code>grad_accum=4</code>), one <strong>STEP</strong> updates the LoRA weights. Click any lesson name to read Kimi’s trace!</span></div>
+          <div><strong style="color:var(--green);">Grad &amp; LR (e.g. grad 0.32 · lr 4.6e-5)</strong><br><span style="color:var(--muted);"><strong>Grad</strong> is the size of the weight nudge (0.1–0.6 = calm &amp; healthy; spikes &gt;5 = unstable). <strong>LR</strong> is the step size — warms up, then smoothly coasts down so fine habits lock in.</span></div>
+        </div>
+      ` : ''}
       <div id="step4-log-box" class="log-box" style="height:260px;flex:none;">Loading live output...</div>
     </div>
 
