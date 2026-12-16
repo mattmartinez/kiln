@@ -1,0 +1,17 @@
+# Changelog
+
+All notable changes to **KILN** are documented in this file.
+
+## [v0.1.0] — 2026-12-15
+
+### Added
+- **5-Step Plain-English Factory UI (`index.html`):** Guided pipeline covering Bug Harvesting, Parallel Teacher Trace Collection, Dataset Packing & Loss-Mask Inspection, Google Colab GPU LoRA Training, and Local Patch & Locked Eval (`swe26`).
+- **Multi-Model Colab GPU LoRA Foundry (`server.py` + Step 4):**
+  - Supports **Qwen/Qwen4-35B-A3B** (BF16 backbone on GPU + `41 GB` PLE word-table pinned in host RAM, `250` LoRA modules / `500` BF16 tensors, `16,384` overlapping sliding windows) and **thinkingmachines/Inkling-2-Mini** (`96` attention modules / `192` BF16 tensors, all-GPU BF16 with `final_logit_softcapping=30.0`).
+  - **Auto Waterfall GPU Grabber:** Automatically cycles `G4 (96 GB)` → `H100 (80 GB)` → `A100 High-RAM (80 GB)` and adopts any allocated assignment into session `kiln-g4` without spawning duplicate VMs.
+  - **Live GPU Telemetry Strip:** Real-time active lesson, `tok/s`, VRAM (`GB / 95 GB`), GPU utilization `%`, GPU temp `°C`, learning rate, gradient norm, ETA, and live SVG loss curve.
+  - **Clickable Lesson Trace Modals & Inline Metric Guide:** Click any `MICRO` lesson row to read the teacher's exact `<think>` blocks and tool calls, or toggle the plain-English `Epoch / Loss / Grad` explainer.
+  - **10-Minute Idle Auto-Stop Watchdog:** Automatically terminates idle Colab VMs to prevent unintended Compute Unit burn, plus optional auto-stop at training completion.
+  - **Universal Action Confirmations:** Every executable or billing action displays a plain-English confirmation modal before running.
+- **Interactive Browser Live Demo (`docs/`):** Zero-backend GitHub Pages demo (`https://mattmartinez.github.io/kiln/`) replaying real Qwen4-35B-A3B (`95` steps), Inkling-2-Mini (`81` steps), and GPU waterfall logs directly in the browser.
+- **CI & Automated GitHub Releases (`.github/workflows/`):** Automated Python + JS syntax validation, privacy leak check on `docs/`, and tagged release packaging (`tar.gz`, `zip`, `SHA256SUMS.txt`).

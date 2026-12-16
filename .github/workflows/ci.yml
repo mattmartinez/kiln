@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax-check Python backend
+        run: python3 -m py_compile server.py
+      - name: Syntax-check inline JS (index.html & docs/index.html) and demo shim
+        run: |
+          node --check docs/demo-shim.js
+          node --check docs/demo-data.js
+          python3 - <<'PY'
+          import re, subprocess, tempfile, pathlib
+          for p in [pathlib.Path("index.html"), pathlib.Path("docs/index.html")]:
+              html = p.read_text(encoding="utf-8")
+              scripts = re.findall(r"<script>([\s\S]*?)</script>", html)
+              assert scripts, f"No inline script in {p}"
+              with tempfile.NamedTemporaryFile(suffix=".js", mode="w", delete=False) as f:
+                  f.write(scripts[-1])
+                  tmp = f.name
+              subprocess.check_call(["node", "--check", tmp])
+              print(f"OK: {p}")
+          PY
+      - name: Verify demo bundle has no private paths or tokens
+        run: |
+          if grep -rnE "/home/bluehelix|sk-ant-|sk-or-|gho_|ghp_|BEGIN PRIVATE" docs/; then
+            echo "Private path or token detected in docs/!"
+            exit 1
+          fi
+          echo "OK: docs/ privacy check clean"

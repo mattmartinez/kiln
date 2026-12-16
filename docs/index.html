@@ -1,0 +1,1731 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>KILN · Live Interactive Demo — — LoRA Distillation Factory</title>
+<style>
+  :root {
+    --bg: #0a0908;
+    --surface: #12100e;
+    --card: #171411;
+    --card-hi: #1d1814;
+    --ember: #ff6b1a;
+    --ember-soft: rgba(255, 107, 26, 0.12);
+    --ember-border: rgba(255, 107, 26, 0.48);
+    --green: #3fb950;
+    --green-soft: rgba(63, 185, 80, 0.13);
+    --green-border: rgba(63, 185, 80, 0.42);
+    --cyan: #38bdf8;
+    --cyan-soft: rgba(56, 189, 248, 0.12);
+    --gold: #f0b429;
+    --gold-soft: rgba(240, 180, 41, 0.13);
+    --violet: #c084fc;
+    --red: #f87171;
+    --red-soft: rgba(248, 113, 113, 0.13);
+    --border: rgba(255, 232, 210, 0.10);
+    --border-strong: rgba(255, 232, 210, 0.20);
+    --text: #f5efe7;
+    --muted: #a69a8d;
+    --quiet: #70655a;
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--ember); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  button, input, select { font-family: var(--sans); font-size: 13px; }
+  .mono { font-family: var(--mono); }
+
+  /* Header */
+  .topbar {
+    display: flex; justify-content: space-between; align-items: center; gap: 16px;
+    padding: 14px 28px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 40;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 28px; height: 28px; border-radius: 6px;
+    background: var(--ember-soft); border: 1px solid var(--ember-border);
+    display: grid; place-items: center; color: var(--ember); font-weight: 800; font-family: var(--mono);
+  }
+  .brand-name { font-size: 16px; font-weight: 800; letter-spacing: 0.16em; }
+  .brand-tag { font-size: 12px; color: var(--muted); }
+  .top-right { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 5px 11px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--border);
+    font-size: 12px; color: var(--muted);
+  }
+  .chip strong { color: var(--text); font-weight: 600; }
+  .chip.live { background: var(--ember-soft); border-color: var(--ember-border); color: var(--ember); }
+  .chip.ok { background: var(--green-soft); border-color: var(--green-border); color: var(--green); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--quiet); display: inline-block; }
+  .dot.live { background: var(--ember); animation: pulse 1.5s infinite; }
+  .dot.ok { background: var(--green); }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.35; transform: scale(0.8); }
+  }
+
+  /* Page container */
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 24px 28px 96px; }
+
+  /* Hero "RIGHT NOW" status card */
+  .hero {
+    background: linear-gradient(135deg, rgba(255, 107, 26, 0.11) 0%, var(--card) 58%);
+    border: 1px solid var(--ember-border);
+    border-radius: 12px;
+    padding: 22px 26px;
+    display: flex; justify-content: space-between; align-items: center; gap: 24px;
+    flex-wrap: wrap;
+  }
+  .hero.idle {
+    background: linear-gradient(135deg, rgba(63, 185, 80, 0.08) 0%, var(--card) 58%);
+    border-color: var(--green-border);
+  }
+  .hero-kicker {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--ember); margin-bottom: 6px;
+  }
+  .hero.idle .hero-kicker { color: var(--green); }
+  .hero h1 { margin: 0 0 6px; font-size: 21px; font-weight: 700; letter-spacing: -0.01em; }
+  .hero-desc { margin: 0; color: var(--muted); max-width: 720px; font-size: 13.5px; }
+  .hero-stats {
+    display: flex; gap: 20px; flex-wrap: wrap; margin-top: 14px;
+    padding-top: 12px; border-top: 1px solid var(--border);
+    font-size: 12.5px; color: var(--muted);
+  }
+  .hero-stats strong { color: var(--text); font-family: var(--mono); }
+  .hero-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; min-width: 210px; }
+
+  /* Single 5-Step Assembly Line */
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 20px;
+  }
+  .step {
+    position: relative;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 15px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s, transform 0.12s;
+  }
+  .step:hover { border-color: var(--border-strong); background: var(--card-hi); }
+  .step.selected {
+    border-color: var(--ember);
+    background: rgba(255, 107, 26, 0.09);
+    box-shadow: 0 0 0 1px rgba(255, 107, 26, 0.25);
+  }
+  .step-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+  .step-num { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+  .step-pill {
+    font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    letter-spacing: 0.05em; text-transform: uppercase;
+    background: rgba(255,255,255,0.05); color: var(--muted);
+  }
+  .step-pill.live { background: var(--ember-soft); color: var(--ember); }
+  .step-pill.done { background: var(--green-soft); color: var(--green); }
+  .step-title { font-size: 14.5px; font-weight: 700; color: var(--text); margin-bottom: 3px; }
+  .step-metric { font-family: var(--mono); font-size: 17px; font-weight: 700; color: var(--text); margin: 4px 0; }
+  .step-sub { font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .step.selected .step-num { color: var(--ember); }
+
+  /* Workspace panel */
+  .stage-panel { margin-top: 22px; }
+  .stage-intro {
+    display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 16px;
+  }
+  .stage-intro h2 { margin: 0 0 2px; font-size: 16px; font-weight: 700; }
+  .stage-intro p { margin: 0; font-size: 13px; color: var(--muted); }
+
+  /* Cards & Layout */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .card-hd {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 12px 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.015);
+    font-size: 13px; font-weight: 600;
+  }
+  .card-hd .sub { font-weight: 400; font-size: 12px; color: var(--muted); }
+  .card-bd { padding: 16px 18px; }
+  .mt { margin-top: 16px; }
+  .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .grid-main-side { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.85fr); gap: 16px; }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    padding: 8px 15px; border-radius: 7px;
+    border: 1px solid var(--ember-border);
+    background: var(--ember); color: #120b06;
+    font-weight: 700; cursor: pointer;
+    transition: opacity 0.12s, background 0.12s;
+  }
+  .btn:hover { opacity: 0.9; }
+  .btn.secondary {
+    background: var(--card-hi); color: var(--text);
+    border: 1px solid var(--border-strong); font-weight: 600;
+  }
+  .btn.secondary:hover { background: #26201a; }
+  .btn.danger {
+    background: var(--red-soft); color: var(--red); border-color: rgba(248,113,113,0.4); font-weight: 600;
+  }
+  .btn.sm { padding: 5px 10px; font-size: 12px; }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Badges */
+  .badge {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 2px 8px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
+  }
+  .badge.saved { background: var(--green-soft); color: var(--green); }
+  .badge.skip { background: rgba(255,255,255,0.06); color: var(--muted); }
+  .badge.python { background: var(--cyan-soft); color: var(--cyan); }
+  .badge.java { background: var(--gold-soft); color: var(--gold); }
+  .badge.go { background: rgba(45, 212, 191, 0.14); color: #2dd4bf; }
+  .badge.rust { background: var(--ember-soft); color: var(--ember); }
+  .badge.phase { background: rgba(255,255,255,0.07); color: var(--text); font-weight: 600; }
+
+  /* Worker cards (clean 2-column, human-readable) */
+  .workers-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .worker {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--ember);
+    border-radius: 8px;
+    padding: 13px 15px;
+    cursor: pointer;
+    transition: border-color 0.14s, background 0.14s;
+  }
+  .worker:hover { background: var(--card-hi); border-color: var(--ember-border); }
+  .worker-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+  .worker-title { font-weight: 600; font-size: 13.5px; color: var(--text); margin-bottom: 6px; }
+  .worker-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .worker-meta strong { color: var(--text); font-family: var(--mono); }
+  .worker-think {
+    font-family: var(--mono); font-size: 11.5px; color: #cfc3b5;
+    background: rgba(0,0,0,0.35); border-radius: 6px; padding: 8px 10px;
+    max-height: 62px; overflow: hidden; line-height: 1.45;
+  }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; padding: 9px 10px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--muted); border-bottom: 1px solid var(--border);
+  }
+  td { padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.04); vertical-align: middle; }
+  tr:hover td { background: rgba(255, 255, 255, 0.02); }
+  .num { text-align: right; font-family: var(--mono); }
+
+  /* Progress bars */
+  .bar-bg { height: 10px; background: rgba(255,255,255,0.06); border-radius: 999px; overflow: hidden; display: flex; }
+  .bar-seg { height: 100%; }
+
+  /* Inputs */
+  .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field label { font-size: 11.5px; color: var(--muted); font-weight: 600; }
+  .field input, .field select {
+    background: var(--bg); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 6px;
+    padding: 7px 10px;
+  }
+  .check-row {
+    display: flex; align-items: flex-start; gap: 8px;
+    padding: 10px 12px; border-radius: 7px;
+    background: var(--ember-soft); border: 1px solid var(--ember-border);
+    font-size: 12.5px; color: var(--text); margin: 12px 0;
+  }
+
+  /* Collapsible details ("Under the Hood") */
+  details.hood {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    margin-top: 16px;
+  }
+  details.hood summary {
+    padding: 13px 18px; cursor: pointer; font-weight: 600; font-size: 13px;
+    color: var(--muted); list-style: none; display: flex; justify-content: space-between; align-items: center;
+  }
+  details.hood[open] summary { color: var(--text); border-bottom: 1px solid var(--border); }
+  details.hood .hood-body { padding: 16px 18px; }
+
+  /* Trace X-ray readable cards */
+  .turn-box {
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+    margin-bottom: 10px; background: var(--surface);
+  }
+  .turn-box.trained { border-left: 3px solid var(--green); }
+  .turn-box.context { border-left: 3px solid var(--quiet); opacity: 0.85; }
+  .turn-pre {
+    font-family: var(--mono); font-size: 11.5px; white-space: pre-wrap; word-break: break-word;
+    margin: 6px 0 0; max-height: 220px; overflow-y: auto;
+    background: rgba(0,0,0,0.35); padding: 8px 10px; border-radius: 6px; color: #ddd2c5;
+  }
+
+  /* Qwen4 40-layer compact matrix */
+  .layer-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 5px; }
+  .layer-cell {
+    padding: 6px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--surface); font-family: var(--mono); font-size: 10.5px; text-align: center;
+  }
+  .layer-cell.full { border-color: rgba(56,189,248,0.45); background: var(--cyan-soft); color: var(--cyan); }
+  .layer-cell.gdn { border-color: var(--ember-border); background: var(--ember-soft); color: var(--ember); }
+  .layer-cell.ple { border-color: var(--gold); }
+
+  /* Raw Logs slide-up drawer */
+  .drawer-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 60;
+    display: none; align-items: flex-end; justify-content: center;
+  }
+  .drawer-backdrop.open { display: flex; }
+  .drawer {
+    width: min(1240px, 96vw); height: 70vh;
+    background: var(--surface); border: 1px solid var(--ember-border);
+    border-bottom: none; border-radius: 12px 12px 0 0;
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .drawer-hd {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding: 12px 18px; border-bottom: 1px solid var(--border);
+  }
+  .log-box {
+    flex: 1; overflow-y: auto; padding: 14px 18px;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
+    background: #070605; white-space: pre-wrap; word-break: break-word;
+  }
+  .log-row {
+    display: flex; align-items: baseline; gap: 10px;
+    padding: 5px 0; border-bottom: 1px solid rgba(255,255,255,0.035);
+    line-height: 1.45;
+  }
+  .log-tag {
+    flex: none; font-size: 10px; font-weight: 800; letter-spacing: 0.06em;
+    padding: 2px 7px; border-radius: 4px; text-transform: uppercase;
+  }
+  .log-tag.try { background: var(--cyan-soft); color: var(--cyan); }
+  .log-tag.busy { background: var(--gold-soft); color: var(--gold); }
+  .log-tag.ok { background: var(--green-soft); color: var(--green); }
+  .log-tag.err { background: var(--red-soft); color: var(--red); }
+  .log-tag.step { background: var(--ember-soft); color: var(--ember); }
+  .log-tag.hdr { background: rgba(255,107,26,0.22); color: #ffb085; }
+  .ev-pass { color: var(--green); }
+  .ev-warn { color: var(--gold); }
+  .ev-err { color: var(--red); }
+  .ev-think { color: var(--cyan); }
+  .ev-tool { color: var(--ember); }
+  .ev-info { color: #b8ac9e; }
+
+  /* Modal (How It Works A-Z & Legend) */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 70;
+    display: none; align-items: center; justify-content: center; padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(820px, 96vw); max-height: 86vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--ember-border);
+    border-radius: 12px; padding: 0;
+  }
+  .modal-hd {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 16px 22px; border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; background: var(--surface); z-index: 2;
+  }
+  .modal-bd { padding: 20px 22px; }
+  .az-row {
+    display: grid; grid-template-columns: 32px 1fr; gap: 12px; align-items: start;
+    padding: 11px 0; border-bottom: 1px solid var(--border);
+  }
+  .az-row:last-child { border-bottom: none; }
+  .az-num {
+    width: 28px; height: 28px; border-radius: 50%;
+    background: var(--ember-soft); border: 1px solid var(--ember-border);
+    color: var(--ember); font-weight: 800; font-family: var(--mono);
+    display: grid; place-items: center; font-size: 12px;
+  }
+  .legend-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+  .legend-item {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 9px 11px; border-radius: 8px; background: var(--card); border: 1px solid var(--border);
+    font-size: 12.5px; color: var(--muted);
+  }
+  .legend-item strong { color: var(--text); }
+
+  .toast {
+    position: fixed; bottom: 20px; right: 20px; z-index: 80;
+    background: var(--card-hi); border: 1px solid var(--ember-border); color: var(--text);
+    padding: 11px 16px; border-radius: 8px; font-size: 13px; display: none;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  }
+
+  @media (max-width: 980px) {
+    .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .workers-grid, .grid-2, .grid-3, .grid-main-side { grid-template-columns: 1fr; }
+    .layer-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  }
+
+  .demo-bar {
+    position: sticky; top: 0; z-index: 60;
+    background: linear-gradient(90deg, #24160b, #1d140e 45%, #16181f);
+    border-bottom: 1px solid rgba(255,140,66,0.38);
+    padding: 8px 18px; display: flex; align-items: center; justify-content: space-between;
+    gap: 10px; flex-wrap: wrap; font-size: 12px;
+  }
+  .demo-bar .demo-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 999px;
+    background: rgba(255,140,66,0.18); border: 1px solid rgba(255,140,66,0.45);
+    color: #ff9c5a; font-weight: 700; letter-spacing: 0.04em; font-size: 11px;
+  }
+  .demo-bar .demo-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .demo-bar button, .demo-bar a {
+    background: rgba(255,255,255,0.06); color: #f4f1ec;
+    border: 1px solid rgba(255,255,255,0.16); border-radius: 6px;
+    padding: 4px 10px; font-size: 11.5px; font-weight: 600;
+    cursor: pointer; text-decoration: none; font-family: inherit;
+  }
+  .demo-bar button:hover, .demo-bar a:hover { border-color: #ff8c42; color: #fff; }
+
+</style>
+</head>
+<body>
+<div class="demo-bar">
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+    <span class="demo-pill">● LIVE INTERACTIVE DEMO</span>
+    <span style="color:#c9c1b7;">Real <strong style="color:#fff;">Qwen4-35B-A3B</strong> &amp; <strong style="color:#fff;">Inkling-2-Mini</strong> Kimi K3.1 Pro LoRA distillation telemetry · simulated in browser (zero billing)</span>
+  </div>
+  <div class="demo-actions">
+    <button id="demo-btn-qwen" onclick="KILN_DEMO_CTRL.playQwen4()">▶ Replay Qwen4 (95 steps)</button>
+    <button id="demo-btn-ink" onclick="KILN_DEMO_CTRL.playInkling()">▶ Replay Inkling (81 steps)</button>
+    <button id="demo-btn-wf" onclick="KILN_DEMO_CTRL.playWaterfall()">▶ GPU Waterfall Race</button>
+    <button id="demo-btn-done" onclick="KILN_DEMO_CTRL.showDone()">✓ Completed Snapshot</button>
+    <a href="https://github.com/mattmartinez/kiln" target="_blank" rel="noopener">GitHub ↗</a>
+  </div>
+</div>
+
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">K</div>
+    <div>
+      <div class="brand-name">KILN</div>
+      <div class="brand-tag">Qwen4-35B LoRA Distillation Factory</div>
+    </div>
+  </div>
+  <div class="top-right" id="top-hud"></div>
+</header>
+
+<main class="wrap">
+  <section id="hero"></section>
+  <nav class="steps" id="steps-nav"></nav>
+  <section class="stage-panel" id="stage-body"></section>
+</main>
+
+<!-- Universal Action Confirmation Modal (every executable button goes through this!) -->
+<div class="modal-backdrop" id="confirm-modal" onclick="if(event.target===this) closeConfirm();">
+  <div class="modal" style="width:min(520px,94vw);">
+    <div class="modal-hd">
+      <strong id="cm-title" style="font-size:15.5px;">Confirm Action</strong>
+      <button class="btn secondary sm" onclick="closeConfirm()">Cancel</button>
+    </div>
+    <div class="modal-bd">
+      <p id="cm-desc" style="margin:0 0 12px;color:var(--text);font-size:13.5px;line-height:1.55;"></p>
+      <div id="cm-cost" style="padding:10px 12px;border-radius:8px;background:var(--card);border:1px solid var(--border);font-size:12.5px;color:var(--muted);margin-bottom:16px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;">
+        <button class="btn secondary" onclick="closeConfirm()">Cancel</button>
+        <button id="cm-ok" class="btn" onclick="runConfirmed()">Yes, Proceed</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- How It Works (A-Z Guide & Legend Modal) -->
+<div class="modal-backdrop" id="guide-modal" onclick="if(event.target===this) closeGuide();">
+  <div class="modal">
+    <div class="modal-hd">
+      <div>
+        <strong style="font-size:16px;">How KILN Works — A to Z Guide &amp; Key</strong>
+        <div style="font-size:12px;color:var(--muted);">Everything you need to go from fresh GitHub bugs to a custom local Qwen4 LoRA.</div>
+      </div>
+      <button class="btn secondary sm" onclick="closeGuide()">Close</button>
+    </div>
+    <div class="modal-bd">
+      <h3 style="margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:0.08em;color:var(--ember);">The 5-Step Factory Line (A → Z)</h3>
+      <div class="az-row">
+        <div class="az-num">1</div>
+        <div><strong>Find Bugs ($0, runs locally)</strong><br><span style="color:var(--muted);">KILN pulls real open-source PRs merged in the last 2–3 months across Python, Java, Go &amp; Rust so no model has memorized them. Each bug is verified offline to fail before the fix (<code>1/2</code>) and pass after (<code>2/2</code>). Your 6 locked <code>swe26</code> exam bugs are strictly excluded.</span></div>
+      </div>
+      <div class="az-row">
+        <div class="az-num">2</div>
+        <div><strong>Record Kimi Solving Them (Teacher API)</strong><br><span style="color:var(--muted);">We drop Kimi K3.1 Pro into locked, zero-internet sandboxes with only the bug report. When Kimi fixes the bug and passes both the existing test suite and the hidden PR tests (<code>2/2</code>), we keep its raw step-by-step thinking and tool calls as a training lesson. Failures (<code>1/2</code>) are discarded.</span></div>
+      </div>
+      <div class="az-row">
+        <div class="az-num">3</div>
+        <div><strong>Pack Dataset for Qwen4 ($0, 1 click)</strong><br><span style="color:var(--muted);">Converts every saved <code>2/2</code> lesson into Qwen4-35B's exact chat &amp; tool template. Click any lesson in Step 3 to inspect it turn-by-turn: green turns are what Qwen4 is trained to reproduce; gray turns (bug reports &amp; terminal outputs) are read-only context.</span></div>
+      </div>
+      <div class="az-row">
+        <div class="az-num">4</div>
+        <div><strong>Rent Colab G4 &amp; Train LoRA (Replaces ColabLLM)</strong><br><span style="color:var(--muted);">Click <strong>Request Colab GPU</strong> to rent a 96 GB RTX PRO 6000 (<code>11.2 CU/hr</code>), then click <strong>Start G4 Training Run</strong>. KILN loads stock Qwen4-35B-A3B BF16, parks its 41 GB word-table (PLE) in the VM's 176 GB CPU RAM so 32K long context fits in VRAM, plots live training loss, downloads your finished LoRA adapter, and auto-stops the GPU.</span></div>
+      </div>
+      <div class="az-row">
+        <div class="az-num">5</div>
+        <div><strong>Patch Local Rig &amp; Take the Final Exam ($0)</strong><br><span style="color:var(--muted);">Attach the downloaded LoRA onto your local 8-bit Qwen4-35B MXFP8 and re-run the 6 strictly hidden <code>swe26</code> bugs. If your patched local model beats the <code>1/6</code> baseline, you have a proven adapter ready to publish on Hugging Face.</span></div>
+      </div>
+
+      <h3 style="margin:20px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:0.08em;color:var(--ember);">Key / Legend</h3>
+      <div class="legend-grid">
+        <div class="legend-item"><span class="badge saved">✓ SAVED</span><div><strong>Verified 2/2 Pass</strong> — Fixed the bug AND broke nothing. Kept for training.</div></div>
+        <div class="legend-item"><span class="badge skip">Skipped</span><div><strong>1/2 or 0/2</strong> — Failed hidden PR tests. Never trained on.</div></div>
+        <div class="legend-item"><span class="chip live" style="padding:2px 8px;font-size:11px;"><span class="dot live"></span>LIVE</span><div><strong>Actively Running</strong> — Sandboxes or Colab GPU working right now.</div></div>
+        <div class="legend-item"><span class="badge phase">Writing fix</span><div><strong>Live Action</strong> — Plain-English phase parsed from the agent's current tool call.</div></div>
+        <div class="legend-item"><span class="badge saved">TRAINED</span><div><strong>Loss Active</strong> — Kimi's thinking &amp; tool calls that Qwen4 learns to imitate.</div></div>
+        <div class="legend-item"><span class="badge skip">Context only</span><div><strong>Loss Masked</strong> — Bug prompt &amp; tool outputs shown as context, not memorized.</div></div>
+      </div>
+
+      <h3 style="margin:20px 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:0.08em;color:var(--ember);">Plain-English Glossary</h3>
+      <div style="font-size:12.5px;color:var(--muted);display:grid;gap:6px;">
+        <div><strong style="color:var(--text);">LoRA Adapter:</strong> A lightweight patch (~200–400 MB of weight deltas) trained on top of Qwen4-35B without retraining all 35 billion weights from scratch.</div>
+        <div><strong style="color:var(--text);">CU (Compute Units):</strong> Your Google Colab GPU balance. A 96 GB G4 costs <code>11.2 CU/hr</code>, so a 2–3 hr LoRA run uses ~25–35 CU.</div>
+        <div><strong style="color:var(--text);">Raw &lt;think&gt; Trace:</strong> Kimi K3.1 Pro's full, unredacted chain-of-thought reasoning between every file read, edit, and test run.</div>
+        <div><strong style="color:var(--text);">swe26 Final Exam:</strong> Your 6 locked Nov–Dec 2026 bugs never shown during training — the honest pass/fail benchmark for whether the LoRA actually worked.</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Slide-up Raw Logs Drawer (hidden by default so UI stays calm!) -->
+<div class="drawer-backdrop" id="raw-drawer" onclick="if(event.target===this) closeRaw();">
+  <div class="drawer">
+    <div class="drawer-hd">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <strong>Raw Live Stream</strong>
+        <select id="raw-select" onchange="RAW_SRC=this.value; loadRawLogs();" style="background:var(--bg);color:var(--text);border:1px solid var(--border-strong);border-radius:6px;padding:4px 8px;"></select>
+        <span id="raw-path" class="mono" style="font-size:11px;color:var(--muted);"></span>
+      </div>
+      <button class="btn secondary sm" onclick="closeRaw()">Close</button>
+    </div>
+    <div class="log-box" id="raw-box">Select a live stream above...</div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="./demo-data.js"></script>
+<script src="./demo-shim.js"></script>
+<script>
+let STATE = null;
+var STEP = 'train';        // null = auto-pick whatever step is currently active!
+let TRACE_ID = null;
+let TRACE_DATA = null;
+let RAW_OPEN = false;
+let RAW_SRC = 'collect_batch';
+var STEP4_LOG = 'g4_train'; // 'colab_vm' | 'g4_train'
+let COLAB_CFG = { acc: 'WATERFALL', ret: 25 };
+var TRAIN_CFG = { base: 'Qwen/Qwen4-35B-A3B', ep: 2, lr: '5e-5', ga: 4, seq: 16384, autoStop: true };
+let STEP4_GLOSSARY_OPEN = false;
+let TRACE_MODAL_DATA = null;
+let BUG_SEARCH = '';
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtK = n => n >= 1e6 ? (n/1e6).toFixed(2)+'M' : n >= 1e3 ? Math.round(n/1e3)+'K' : String(Math.round(n||0));
+const fmtDur = s => {
+  s = Math.max(0, Math.round(s||0));
+  const m = Math.floor(s/60), r = s%60;
+  return m ? `${m}m ${r}s` : `${r}s`;
+};
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg; el.style.display = 'block';
+  clearTimeout(window._tt);
+  window._tt = setTimeout(() => el.style.display = 'none', 4000);
+}
+
+async function apiPost(url, body={}) {
+  try {
+    const r = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok || d.ok === false) toast(d.error || d.output || 'Action failed');
+    else toast(d.message || 'Done — refreshing...');
+    await fetchState(url.includes('/colab/'));
+    return d;
+  } catch (e) { toast('Request error: ' + e); }
+}
+
+function autoStep() {
+  if (!STATE) return 'collect';
+  if (STATE.train.status === 'running') return 'train';
+  if (STATE.collect.active) return 'collect';
+  if (STATE.harvest.active) return 'harvest';
+  if (STATE.curate.exported_count > 0) return 'train';
+  return 'collect';
+}
+
+function selectStep(id) {
+  STEP = id;
+  renderAll();
+}
+
+let PENDING_ACTION = null;
+
+function openConfirm({ title, desc, cost, danger=false, confirmLabel='Yes, Proceed', run }) {
+  PENDING_ACTION = run;
+  document.getElementById('cm-title').textContent = title;
+  document.getElementById('cm-desc').textContent = desc;
+  const costEl = document.getElementById('cm-cost');
+  costEl.innerHTML = cost;
+  costEl.style.borderColor = danger ? 'rgba(248,113,113,0.45)' : 'var(--ember-border)';
+  const okBtn = document.getElementById('cm-ok');
+  okBtn.textContent = confirmLabel;
+  okBtn.className = danger ? 'btn danger' : 'btn';
+  document.getElementById('confirm-modal').classList.add('open');
+}
+function closeConfirm() {
+  PENDING_ACTION = null;
+  document.getElementById('confirm-modal').classList.remove('open');
+}
+async function runConfirmed() {
+  const fn = PENDING_ACTION;
+  closeConfirm();
+  if (fn) await fn();
+}
+
+function confirmExport() {
+  const n = STATE ? STATE.collect.passed_runs : 0;
+  openConfirm({
+    title: `Pack ${n} Saved Lessons for Qwen4?`,
+    desc: `This will read all ${n} verified 2/2 Kimi wins so far and rebuild sft_kimi_polyglot.jsonl in Qwen4's exact chat & tool format (with strict 0/7 swe26 leak verification). It does NOT interrupt or affect any currently running Kimi sandboxes.`,
+    cost: `<strong>Cost:</strong> $0 (local disk & CPU only, takes ~3 seconds). Safe to run anytime.`,
+    confirmLabel: 'Yes, Pack Dataset',
+    run: () => apiPost('/api/export/run'),
+  });
+}
+
+function confirmHarvestStart() {
+  const per = +document.getElementById('h-per').value;
+  const lines = +document.getElementById('h-lines').value;
+  const wrk = +document.getElementById('h-wrk').value;
+  const since = document.getElementById('h-since').value;
+  openConfirm({
+    title: 'Start Bug Harvest ($0 Local)?',
+    desc: `This will scan GitHub for merged PRs since ${since} (min ${lines} lines, up to ${per}/repo) and verify each candidate offline using ${wrk} local workers.`,
+    cost: `<strong>Cost:</strong> $0 (uses local CPU & SSD scratch only; no API or Colab credits).`,
+    confirmLabel: 'Yes, Start Harvest',
+    run: () => apiPost('/api/harvest/start', { per_repo: per, min_lines: lines, workers: wrk, since }),
+  });
+}
+
+function confirmHarvestStop() {
+  openConfirm({
+    title: 'Stop Running Harvest?',
+    desc: 'This will stop any harvest job launched from KILN. All bugs already verified remain safely saved in train_manifest.json.',
+    cost: '<strong>Effect:</strong> Stops background harvest process.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Harvest',
+    run: () => apiPost('/api/harvest/stop'),
+  });
+}
+
+function confirmCollectStart() {
+  const model = document.getElementById('c-model').value;
+  const run = document.getElementById('c-run').value;
+  const wrk = +document.getElementById('c-wrk').value;
+  const usd = +document.getElementById('c-usd').value;
+  openConfirm({
+    title: `Start Teacher Collection Batch (${model})?`,
+    desc: `This will launch ${wrk} parallel air-gapped sandboxes running ${model} on unattempted bugs in your pool (batch "${run}"). Already-attempted PRs are skipped automatically.`,
+    cost: `<strong>Billing:</strong> Uses Silk Compute API credits up to a hard cap of <strong>$${usd.toFixed(2)}</strong>.`,
+    confirmLabel: `Yes, Spend up to $${usd.toFixed(2)}`,
+    run: () => apiPost('/api/collect/start', { model, run, workers: wrk, max_total_usd: usd }),
+  });
+}
+
+function confirmCollectStop() {
+  openConfirm({
+    title: 'Stop Collection Batch?',
+    desc: 'This will terminate any collection batch started from KILN. Any bugs already finished stay logged and saved.',
+    cost: '<strong>Effect:</strong> Stops active API calls for the UI-launched batch.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Batch',
+    run: () => apiPost('/api/collect/stop'),
+  });
+}
+
+function confirmColabRequest() {
+  const acc = document.getElementById('g-acc').value;
+  const ret = +document.getElementById('g-ret').value;
+  COLAB_CFG = { acc, ret };
+  const label = acc === 'WATERFALL' ? 'Auto Waterfall (G4 96G → H100 80G → A100 80G)' : acc;
+  const rate = acc === 'WATERFALL' ? '~5.4–11.8 CU/hr depending on which 80–96 GB GPU grabs first'
+    : acc === 'G4' ? '~11.2 CU/hr (96 GB RTX PRO 6000)'
+    : acc === 'H100' ? '~11.8 CU/hr (80 GB H100)'
+    : '~5.4–11.8 CU/hr (80 GB A100 High-RAM)';
+  openConfirm({
+    title: `Request Google Colab GPU (${label})?`,
+    desc: `This will request a Google Colab GPU using your authenticated account (up to ${ret} rounds) and automatically adopt it as session "kiln-g4". Chunked cross-entropy lets full 32K Qwen4 BF16 LoRA fit on G4 96G, H100 80G, and A100 80G.`,
+    cost: `<strong>Billing:</strong> Starts Google Colab Compute Unit billing at <strong>${rate}</strong> once assigned.`,
+    confirmLabel: `Yes, Request GPU`,
+    run: async () => { STEP4_LOG = 'colab_vm'; await apiPost('/api/colab/request', { accelerator: acc, retries: ret, confirm_billing: true }); loadStep4Log(); },
+  });
+}
+
+function confirmColabStopReq() {
+  openConfirm({
+    title: 'Stop GPU Request Race?',
+    desc: 'Cancels the active GPU retry loop (does not terminate an already-allocated VM).',
+    cost: '<strong>Effect:</strong> Stops retry requests cleanly.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Grab',
+    run: () => apiPost('/api/colab/request/stop', {}),
+  });
+}
+
+function confirmWatchdogSave() {
+  const mins = Math.max(1, Math.min(240, +document.getElementById('wd-min').value || 10));
+  const en = document.getElementById('wd-en').checked;
+  openConfirm({
+    title: en ? `Set Idle Auto-Stop to ${mins} Minutes?` : 'Disable Idle Auto-Stop Watchdog?',
+    desc: en
+      ? `If a Colab GPU sits idle (no training running) for ${mins} consecutive minutes, KILN will automatically terminate the VM on Google's servers to stop CU billing.`
+      : 'Warning: disabling the watchdog means an idle Colab GPU will keep billing CU until you manually terminate it or Colab disconnects it.',
+    cost: en ? `<strong>Safety:</strong> Protects your Colab balance automatically (${mins}m timeout).` : '<strong>Warning:</strong> Manual shutdown required.',
+    danger: !en,
+    confirmLabel: en ? `Save ${mins}m Auto-Stop` : 'Disable Watchdog',
+    run: () => apiPost('/api/colab/watchdog', { idle_timeout_min: mins, watchdog_enabled: en }),
+  });
+}
+
+function confirmColabTerminate() {
+  openConfirm({
+    title: 'Terminate All Active Google Colab VMs?',
+    desc: 'This will immediately shut down every active Colab VM on your account to stop Compute Unit billing. Any unsaved remote files not yet downloaded will be lost.',
+    cost: '<strong>Effect:</strong> Stops all Colab CU billing immediately.',
+    danger: true,
+    confirmLabel: 'Yes, Terminate All VMs',
+    run: () => apiPost('/api/colab/terminate', {}),
+  });
+}
+
+function confirmTrainStart() {
+  const base = document.getElementById('t-base').value;
+  const ep = +document.getElementById('t-ep').value;
+  const lr = document.getElementById('t-lr').value;
+  const ga = +document.getElementById('t-ga').value;
+  const seq = +document.getElementById('t-seq').value;
+  const autoStop = document.getElementById('t-autostop').checked;
+  TRAIN_CFG = { base, ep, lr, ga, seq, autoStop };
+  const n = STATE ? STATE.curate.exported_count : 0;
+  const isInk = base.toLowerCase().includes('inkling');
+  openConfirm({
+    title: `Start ${isInk ? 'Inkling 2 Mini' : 'Qwen4-35B-A3B'} BF16 LoRA Training?`,
+    desc: `This will upload your ${n} packed Kimi lessons to the active Colab GPU, load ${base} BF16 (${isInk ? 'all-GPU ~52 GB, 96 attention modules, r=32 α=64' : '41 GB PLE in CPU RAM, 250 modules, r=32 α=32'}), train for ${ep} epochs (LR ${lr}, grad accum ${ga}, max seq ${seq.toLocaleString()}), download the finished LoRA adapter locally, and ${autoStop ? 'auto-stop the VM' : 'keep the VM alive for another run'}.`,
+    cost: `<strong>Billing:</strong> Runs on your active Google Colab GPU (~11.2 CU/hr for G4; typically ${isInk ? '~25–35 min = ~5–7 CU' : '~45–55 min = ~9–11 CU'}).`,
+    confirmLabel: 'Yes, Start G4 Training',
+    run: async () => { STEP4_LOG = 'g4_train'; await apiPost('/api/train/start', { base_model: base, epochs: ep, lr, grad_accum: ga, max_seq_len: seq, auto_stop: autoStop, confirm_billing: true }); loadStep4Log(); },
+  });
+}
+
+function confirmTrainStop() {
+  openConfirm({
+    title: 'Stop G4 Training Job?',
+    desc: 'This will stop the local training controller process. Check the Colab GPU Control card afterward to confirm the remote VM is also terminated so CU billing stops.',
+    cost: '<strong>Effect:</strong> Cancels the active training run.',
+    danger: true,
+    confirmLabel: 'Yes, Stop Training',
+    run: () => apiPost('/api/train/stop'),
+  });
+}
+
+function openGuide() {
+  document.getElementById('guide-modal').classList.add('open');
+}
+function closeGuide() {
+  document.getElementById('guide-modal').classList.remove('open');
+}
+
+function openRaw(src) {
+  if (src) RAW_SRC = src;
+  RAW_OPEN = true;
+  document.getElementById('raw-drawer').classList.add('open');
+  populateRawSelect();
+  loadRawLogs();
+}
+function closeRaw() {
+  RAW_OPEN = false;
+  document.getElementById('raw-drawer').classList.remove('open');
+}
+
+function populateRawSelect() {
+  const sel = document.getElementById('raw-select');
+  if (!sel || !STATE) return;
+  const opts = [];
+  for (const w of (STATE.collect.active_workers || [])) {
+    opts.push([`worker:${w.task}`, `LIVE Worker: ${w.repo || w.lang} #${w.pr || ''} (${w.phase})`]);
+  }
+  opts.push(['collect_batch', 'Batch Collector Log']);
+  opts.push(['harvest', 'Bug Harvester Log']);
+  opts.push(['collect_proxy', 'API Proxy & Retries Log']);
+  opts.push(['g4_train', 'Colab G4 Training Log']);
+  opts.push(['colab_vm', 'Colab GPU Requester Log']);
+  sel.innerHTML = opts.map(([v, lbl]) => `<option value="${esc(v)}" ${RAW_SRC===v?'selected':''}>${esc(lbl)}</option>`).join('');
+}
+
+function formatRichLogEvent(e) {
+  const txt = String(e.text || '').trim();
+  const row = (cls, tag, msg, sub='') =>
+    `<div class="log-row"><span class="log-tag ${cls}">${tag}</span><span style="color:var(--text);">${msg}${sub ? ` <span style="color:var(--muted);">${sub}</span>` : ''}</span></div>`;
+
+  if (txt.startsWith('REQ_ATTEMPT ')) {
+    try {
+      const d = JSON.parse(txt.slice(12));
+      const shape = d.shape === 'hm' ? 'High-RAM' : 'Standard';
+      return row('try', `TRY ${d.attempt}/${d.max_attempts}`,
+        `Requesting <strong>${esc(d.accelerator)}</strong> (${shape})`,
+        d.target_total > 1 ? `· waterfall target ${(d.target_idx||0)+1} of ${d.target_total}` : '');
+    } catch {}
+  }
+  if (txt.startsWith('REQ_WAIT ')) {
+    try {
+      const d = JSON.parse(txt.slice(9));
+      const em = String(d.error || '');
+      const httpM = em.match(/HTTP\s+(\d{3})/);
+      const reason = httpM ? `HTTP ${httpM[1]} (no free capacity)` : em.slice(0, 80);
+      return row('busy', 'BUSY',
+        `<strong>${esc(d.accelerator)}</strong> unavailable — ${esc(reason)}`,
+        `· next check in ${d.delay_s}s`);
+    } catch {}
+  }
+  if (txt.startsWith('REQ_OK ')) {
+    try {
+      const d = JSON.parse(txt.slice(7));
+      return row('ok', '✓ ALLOCATED',
+        `<strong>${esc(d.accelerator)}</strong> GPU assigned!`,
+        `endpoint ${esc(d.endpoint)} · shape ${esc(d.granted_shape || d.shape)}`);
+    } catch {}
+  }
+  if (txt.startsWith('REQ_FAIL ') || txt.startsWith('REQ_CANCELLED')) {
+    return row('err', '✗ STOPPED', esc(txt.replace(/^REQ_FAIL\s*/, '')));
+  }
+  if (txt.startsWith('[restore]') || txt.startsWith('[kiln]') || txt.startsWith('PROBE ')) {
+    return row('ok', '✓ SESSION', esc(txt.replace(/^\[(restore|kiln)\]\s*/, '')));
+  }
+  if (txt.startsWith('=== ') && txt.endsWith(' ===')) {
+    return row('hdr', 'PHASE', `<strong>${esc(txt.replace(/^=+\s*|\s*=+$/g, ''))}</strong>`);
+  }
+  const mm = txt.match(/MICRO\s+ep=(\S+)\s+micro=(\S+)\s+step=(\d+\/\d+)\s+lesson=(\S+)\s+lang=(\S+)\s+tokens=(\d+)\s+tok_s=(\d+)\s+vram=([0-9.]+\/[0-9.]+GB)\s+util=(\d+)\s+temp=(\d+)\s+loss=([0-9.]+)/);
+  if (mm) {
+    const rawId = mm[4];
+    const baseId = rawId.replace(/#w\d+$/, '');
+    const shortName = rawId.replace(/^train_[a-z]+_/, '');
+    return row('try', `MICRO ${mm[2]}`,
+      `<a href="#" onclick="openLessonModal('${esc(baseId)}','${esc(shortName)}');return false;" style="color:var(--text);text-decoration:underline;text-decoration-color:rgba(255,140,66,0.45);text-underline-offset:3px;font-weight:700;" title="Click to view Kimi's exact thinking trace for this lesson">${esc(shortName)}</a> (${esc(mm[5])}, ${Number(mm[6]).toLocaleString()} tok) · <strong style="color:var(--ember);">${Number(mm[7]).toLocaleString()} tok/s</strong>`,
+      `· loss ${mm[11]} · VRAM ${mm[8]} · GPU ${mm[9]}% ${mm[10]}°C`);
+  }
+  const lm = txt.match(/ep=(\d+\/\d+)\s+step=\s*(\d+\/\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?/);
+  if (lm) {
+    return row('step', `STEP ${lm[2]}`,
+      `Epoch <strong>${lm[1]}</strong> · Loss <strong style="color:var(--ember);">${lm[3]}</strong>${lm[7] ? ` · <strong>${Number(lm[7]).toLocaleString()} tok/s</strong>` : ''}`,
+      `· grad ${lm[4]} · lr ${lm[5]} · VRAM ${lm[6]} GB · ${fmtDur(+lm[8])}${lm[9] ? ` · ETA ${fmtDur(+lm[9])}` : ''}`);
+  }
+  if (txt.startsWith('[SAVED]') || txt.startsWith('ADAPTER_READY')) {
+    return row('ok', '✓ SAVED', esc(txt));
+  }
+  if (/error|traceback|failed|oom|exception/i.test(txt)) {
+    return row('err', 'ERROR', esc(txt));
+  }
+  return `<div class="ev-${esc(e.kind||'info')}" style="padding:2px 0;">${esc(txt)}</div>`;
+}
+
+async function loadStep4Log() {
+  const box = document.getElementById('step4-log-box');
+  if (!box) return;
+  try {
+    const r = await fetch('/api/logs?source=' + encodeURIComponent(STEP4_LOG));
+    const d = await r.json();
+    const evs = d.events || [];
+    const meta = document.getElementById('step4-log-meta');
+    if (meta) meta.textContent = d.path ? d.path.split('/').slice(-2).join('/') : '';
+    if (!evs.length) {
+      box.innerHTML = `<span class="ev-info">${STEP4_LOG === 'colab_vm' ? 'No GPU request log yet — click "Request Colab GPU…" above to watch the allocation race live here.' : 'No training log yet — click "Start G4 Training Run…" above to stream live progress here.'}</span>`;
+      return;
+    }
+    const atBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 40;
+    box.innerHTML = evs.map(formatRichLogEvent).join('');
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  } catch {}
+}
+
+function setStep4Log(src) {
+  STEP4_LOG = src;
+  renderStage();
+  loadStep4Log();
+}
+
+async function loadRawLogs() {
+  if (!RAW_OPEN) return;
+  try {
+    const r = await fetch('/api/logs?source=' + encodeURIComponent(RAW_SRC));
+    const d = await r.json();
+    document.getElementById('raw-path').textContent = d.path ? d.path.split('/').slice(-2).join('/') : '';
+    const box = document.getElementById('raw-box');
+    const evs = d.events || [];
+    if (!evs.length) { box.innerHTML = '<span class="ev-info">No log output yet for this stream.</span>'; return; }
+    box.innerHTML = evs.map(formatRichLogEvent).join('');
+    box.scrollTop = box.scrollHeight;
+  } catch {}
+}
+
+async function inspectTrace(tid) {
+  TRACE_ID = tid;
+  STEP = 'curate';
+  renderAll();
+  try {
+    const r = await fetch('/api/trace/' + encodeURIComponent(tid));
+    TRACE_DATA = await r.json();
+    renderStage();
+  } catch (e) { toast('Failed to load trace: ' + e); }
+}
+
+async function openLessonModal(baseId, label) {
+  let modal = document.getElementById('lesson-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'lesson-modal';
+    modal.className = 'modal-bg';
+    modal.onclick = (ev) => { if (ev.target === modal) modal.classList.remove('open'); };
+    modal.innerHTML = `
+      <div class="modal" style="max-width:860px;max-height:86vh;display:flex;flex-direction:column;">
+        <div class="modal-hd" style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <div style="font-size:11px;color:var(--ember);font-weight:700;letter-spacing:0.06em;">KIMI K3.1 PRO · TRAINING LESSON TRACE</div>
+            <h3 id="lm-title" style="margin:2px 0 0;">Loading lesson…</h3>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn secondary sm" id="lm-open-step3">Open in Step 3</button>
+            <button class="btn secondary sm" onclick="document.getElementById('lesson-modal').classList.remove('open')">Close</button>
+          </div>
+        </div>
+        <div id="lm-body" class="modal-bd" style="overflow-y:auto;flex:1;padding:16px 20px;">Loading Kimi's exact thinking &amp; tool calls…</div>
+      </div>`;
+    document.body.appendChild(modal);
+  }
+  document.getElementById('lm-title').textContent = label || baseId;
+  document.getElementById('lm-open-step3').onclick = () => { modal.classList.remove('open'); inspectTrace(baseId); };
+  const bodyEl = document.getElementById('lm-body');
+  bodyEl.innerHTML = '<div style="color:var(--muted);padding:16px 0;">Loading Kimi’s verified 2/2 thinking trace…</div>';
+  modal.classList.add('open');
+  try {
+    const r = await fetch('/api/trace/' + encodeURIComponent(baseId));
+    const d = await r.json();
+    if (!d || !d.record) {
+      bodyEl.innerHTML = `<div style="color:var(--muted);">${esc((d && d.error) || 'Trace not found')}</div>`;
+      return;
+    }
+    const msgs = d.record.messages || [];
+    const nAsst = msgs.filter(m => m.role === 'assistant').length;
+    const nThink = msgs.filter(m => m.reasoning_content).length;
+    const header = `<div style="font-size:12px;color:var(--muted);margin-bottom:12px;">
+      <span class="badge ${esc(d.record.lang||'python')}" style="margin-right:6px;">${esc((d.record.lang||'').toUpperCase())}</span>
+      <strong>${msgs.length}</strong> messages · <strong>${nAsst}</strong> trained assistant turns · <strong>${nThink}</strong> raw thinking blocks · green turns teach the student, gray turns are masked context.
+    </div>`;
+    const turns = msgs.slice(0, 40).map((m, idx) => {
+      const isAsst = m.role === 'assistant';
+      const roleLbl = m.role === 'system' ? 'System Setup' : m.role === 'user' ? 'Bug Report' : m.role === 'assistant' ? 'Kimi Thinking & Action' : `Tool Output (${m.name || 'tool'})`;
+      const tag = isAsst ? '<span class="badge saved">TRAINED</span>' : '<span class="badge skip">Context</span>';
+      let b = '';
+      if (m.reasoning_content) b += `<div style="color:var(--cyan);font-size:11px;font-weight:700;margin-top:8px;">KIMI THINKING:</div><pre class="turn-pre">${esc(m.reasoning_content.slice(0, 1800))}</pre>`;
+      if (m.tool_calls && m.tool_calls.length) b += `<div style="color:var(--ember);font-size:11px;font-weight:700;margin-top:8px;">TOOL CALLS:</div><pre class="turn-pre">${esc(JSON.stringify(m.tool_calls, null, 2).slice(0, 1200))}</pre>`;
+      if (m.content) b += `<pre class="turn-pre">${esc(String(m.content).slice(0, 1200))}</pre>`;
+      return `<div class="turn-box ${isAsst?'trained':'context'}"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><strong>#${idx+1} · ${roleLbl}</strong>${tag}</div>${b}</div>`;
+    }).join('');
+    bodyEl.innerHTML = header + turns;
+  } catch (e) {
+    bodyEl.innerHTML = `<div style="color:var(--red);">Failed to load trace: ${esc(String(e))}</div>`;
+  }
+}
+
+function toggleStep4Glossary() {
+  STEP4_GLOSSARY_OPEN = !STEP4_GLOSSARY_OPEN;
+  renderStage();
+  loadStep4Log();
+}
+
+function renderTopHUD() {
+  const s = STATE;
+  const g = s.rig.gpu;
+  const cu = s.colab.balance != null ? s.colab.balance.toFixed(0) + ' CU' : '...';
+  const vms = (s.colab.assignments || []).length;
+  const liveLabel = s.train.status === 'running' ? 'TRAINING ON G4'
+    : s.collect.active ? `COLLECTING · ${s.collect.active_workers.length} ACTIVE`
+    : s.harvest.active ? 'FINDING BUGS'
+    : 'IDLE · READY';
+  const isLive = s.train.status === 'running' || s.collect.active || s.harvest.active;
+  document.getElementById('top-hud').innerHTML = `
+    <span class="chip ${isLive?'live':'ok'}"><span class="dot ${isLive?'live':'ok'}"></span>${liveLabel}</span>
+    <span class="chip">Colab: <strong>${cu}</strong> · ${vms} VM${vms===1?'':'s'}</span>
+    <span class="chip">Local: <strong>${esc(g.name)}</strong> ${g.temp}°C</span>
+    <button class="btn secondary sm" onclick="openGuide()">How It Works (A–Z)</button>
+    <button class="btn secondary sm" onclick="openRaw()">Raw Logs</button>
+  `;
+}
+
+function renderHero() {
+  const s = STATE;
+  const h = s.harvest, c = s.collect, cur = s.curate, tr = s.train;
+  const wCnt = (c.active_workers || []).length;
+  let kicker, title, desc, actionHtml, idleClass = '';
+
+  if (tr.status === 'running') {
+    const lastPt = (tr.points || []).slice(-1)[0];
+    kicker = 'RIGHT NOW · STEP 4 OF 5 · TRAINING ON COLAB G4';
+    title = lastPt ? `Training Qwen4 LoRA — Step ${lastPt.step}/${lastPt.total_steps} (Loss ${lastPt.loss.toFixed(3)})` : 'Starting BF16 LoRA training on Google Colab G4 (96 GB)';
+    desc = 'Your rented 96 GB RTX PRO 6000 is teaching Qwen4-35B-A3B from Kimi K3.1 Pro’s verified problem-solving traces. The 41 GB word-table (PLE) stays in CPU RAM so full 32K coding sessions fit cleanly in GPU memory.';
+    actionHtml = `<button class="btn" onclick="selectStep('train')">Watch Live Loss Curve →</button>`;
+  } else if (c.active) {
+    kicker = 'RIGHT NOW · STEP 2 OF 5 · RECORDING TEACHER TRACES';
+    title = `Kimi K3.1 Pro is solving ${wCnt || 'active'} fresh bugs in parallel`;
+    desc = 'Each bug runs inside a locked, offline sandbox with zero internet. Whenever Kimi fixes a bug and passes both the existing tests and the hidden PR regression tests (2/2), its full step-by-step thinking is saved as a training lesson for Qwen4.';
+    actionHtml = `
+      <button class="btn" onclick="selectStep('collect')">Watch Live Workers ↓</button>
+      <button class="btn secondary sm" onclick="selectStep('train')">Preview Step 4 (Colab G4)</button>
+    `;
+  } else if (h.active) {
+    kicker = 'RIGHT NOW · STEP 1 OF 5 · HARVESTING FRESH BUGS ($0)';
+    title = `Scanning Oct–Dec 2026 GitHub PRs and verifying offline tests`;
+    desc = 'Finding real, hard open-source bugs merged in the last 2 months so no model has memorized them. Every candidate is verified locally to fail before the fix (1/2) and pass after (2/2).';
+    actionHtml = `<button class="btn" onclick="selectStep('harvest')">View Harvest Pool →</button>`;
+  } else {
+    idleClass = 'idle';
+    const readyLessons = Math.max(cur.exported_count || 0, c.passed_runs || 0);
+    kicker = 'READY FOR NEXT STEP';
+    title = readyLessons >= 15
+      ? `${readyLessons} verified Kimi lessons ready — next step is training on Colab G4`
+      : `Factory is idle with ${h.total} fresh bugs ready to collect`;
+    desc = readyLessons >= 15
+      ? 'All verified 2/2 Kimi K3.1 Pro thinking traces are saved and verified clean (zero overlap with your 6 swe26 final-exam bugs). You can export the latest batch and start your 96 GB Colab G4 LoRA training run.'
+      : 'Start Step 2 to have Kimi K3.1 Pro solve fresh bugs and record verified thinking traces.';
+    actionHtml = readyLessons >= 15
+      ? `<button class="btn" onclick="selectStep('train')">Go to Step 4: Train on Colab G4 →</button>
+         <button class="btn secondary sm" onclick="confirmExport()">Refresh SFT Dataset (${c.passed_runs} lessons)</button>`
+      : `<button class="btn" onclick="selectStep('collect')">Start Step 2: Collect Traces →</button>`;
+  }
+
+  document.getElementById('hero').innerHTML = `
+    <div class="hero ${idleClass}">
+      <div style="flex:1;min-width:280px;">
+        <div class="hero-kicker"><span class="dot ${idleClass?'ok':'live'}"></span>${kicker}</div>
+        <h1>${title}</h1>
+        <p class="hero-desc">${desc}</p>
+        <div class="hero-stats">
+          <span>Fresh bugs found: <strong>${h.total}</strong></span>
+          <span>Verified 2/2 lessons: <strong>${c.passed_runs}</strong> <span style="color:var(--quiet)">(${c.total_runs} tried)</span></span>
+          <span>Dataset packed: <strong>${cur.exported_count}</strong> <span style="color:var(--quiet)">(${fmtK(cur.total_tokens)} tok)</span></span>
+          <span>API spent: <strong>$${c.total_cost_usd.toFixed(2)}</strong></span>
+          <span>Colab fuel: <strong>${s.colab.balance!=null?s.colab.balance.toFixed(0)+' CU':'--'}</strong></span>
+        </div>
+      </div>
+      <div class="hero-actions">${actionHtml}</div>
+    </div>
+  `;
+}
+
+function renderSteps() {
+  const s = STATE;
+  const curStep = STEP || autoStep();
+  const h = s.harvest, c = s.collect, cur = s.curate, tr = s.train;
+  const items = [
+    {
+      id: 'harvest', num: 'Step 1', title: 'Find Bugs',
+      pill: h.active ? ['LIVE', 'live'] : [h.total ? 'READY' : 'WAIT', h.total ? 'done' : ''],
+      metric: `${h.total} bugs`,
+      sub: `Py ${h.by_lang.python||0} · Java ${h.by_lang.java||0} · Go ${h.by_lang.go||0} · Rust ${h.by_lang.rust||0}`,
+    },
+    {
+      id: 'collect', num: 'Step 2', title: 'Record Kimi',
+      pill: c.active ? [`${c.active_workers.length} LIVE`, 'live'] : [c.passed_runs ? 'SAVED' : 'IDLE', c.passed_runs ? 'done' : ''],
+      metric: `${c.passed_runs} lessons`,
+      sub: `${c.pass_rate}% solved 2/2 · $${c.total_cost_usd.toFixed(2)} spent`,
+    },
+    {
+      id: 'curate', num: 'Step 3', title: 'Pack Dataset',
+      pill: cur.exported_count >= c.passed_runs && cur.exported_count > 0 ? ['SYNCED', 'done'] : ['UPDATE', ''],
+      metric: `${cur.exported_count} packed`,
+      sub: `${fmtK(cur.total_think_tokens)} thinking tok · 0 leaks`,
+    },
+    {
+      id: 'train', num: 'Step 4', title: 'Train LoRA (G4)',
+      pill: tr.status === 'running' ? ['TRAINING', 'live'] : ['READY', ''],
+      metric: s.colab.balance != null ? `${s.colab.balance.toFixed(0)} CU` : '--',
+      sub: (s.colab.assignments||[]).length ? `${s.colab.assignments.length} VM active` : '96 GB RTX PRO 6000',
+    },
+    {
+      id: 'exam', num: 'Step 5', title: 'Patch & Exam',
+      pill: ['6 BUGS', 'done'],
+      metric: 'Local 1/6 → ?',
+      sub: 'Beat baseline on locked swe26',
+    },
+  ];
+  document.getElementById('steps-nav').innerHTML = items.map(it => `
+    <div class="step ${curStep===it.id?'selected':''}" onclick="selectStep('${it.id}')">
+      <div class="step-head">
+        <span class="step-num">${it.num}</span>
+        <span class="step-pill ${it.pill[1]}">${it.pill[0]}</span>
+      </div>
+      <div class="step-title">${it.title}</div>
+      <div class="step-metric">${it.metric}</div>
+      <div class="step-sub">${it.sub}</div>
+    </div>
+  `).join('');
+}
+
+/* ---------- STEP 1: FIND BUGS ---------- */
+function renderHarvestStep() {
+  const h = STATE.harvest;
+  const tot = Math.max(1, h.total);
+  const langs = [
+    ['Python', h.by_lang.python||0, '#38bdf8'],
+    ['Java', h.by_lang.java||0, '#f0b429'],
+    ['Go', h.by_lang.go||0, '#2dd4bf'],
+    ['Rust', h.by_lang.rust||0, '#ff6b1a'],
+  ];
+  const rows = (h.tasks || []).filter(t => !BUG_SEARCH || (t.title + ' ' + t.repo + ' ' + t.lang).toLowerCase().includes(BUG_SEARCH.toLowerCase()));
+  return `
+    <div class="stage-intro">
+      <div>
+        <h2>Step 1 · Find Real Post-Cutoff Bugs ($0 Local)</h2>
+        <p>Automatically pulls real bugs merged in the last 2–3 months on GitHub and verifies locally that the bug fails before the fix (1/2) and passes after (2/2). Strictly excludes your ${h.excluded_eval_prs} locked swe26 final-exam bugs.</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn secondary sm" onclick="openRaw('harvest')">View Harvest Log</button>
+      </div>
+    </div>
+
+    <div class="grid-main-side">
+      <div class="card">
+        <div class="card-hd">
+          <span>Verified Bug Pool (${h.total} PRs across 4 languages)</span>
+          <span class="sub">Zero web access needed during solving</span>
+        </div>
+        <div class="card-bd">
+          <div class="bar-bg" style="height:14px;">
+            ${langs.map(([n, cnt, clr]) => cnt ? `<div class="bar-seg" style="width:${(100*cnt/tot).toFixed(1)}%;background:${clr}" title="${n}: ${cnt}"></div>` : '').join('')}
+          </div>
+          <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;font-size:12.5px;">
+            ${langs.map(([n, cnt, clr]) => `<span style="color:${clr};font-weight:700;">● ${n}: ${cnt} (${Math.round(100*cnt/tot)}%)</span>`).join('')}
+          </div>
+          <div style="margin-top:16px;">
+            ${(h.by_repo || []).map(([rp, cnt]) => `
+              <div style="display:grid;grid-template-columns:240px 1fr 38px;gap:10px;align-items:center;margin-bottom:7px;font-size:12.5px;">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(rp)}</span>
+                <div class="bar-bg"><div class="bar-seg" style="width:${Math.min(100, cnt*3.5)}%;background:var(--ember)"></div></div>
+                <span class="mono" style="text-align:right;font-weight:700;">${cnt}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><span>Run Another $0 Harvest</span></div>
+        <div class="card-bd">
+          <div class="form-grid">
+            <div class="field"><label>Max PRs / repo</label><input id="h-per" type="number" value="20" /></div>
+            <div class="field"><label>Min changed lines</label><input id="h-lines" type="number" value="10" /></div>
+            <div class="field"><label>Parallel workers</label><input id="h-wrk" type="number" value="4" /></div>
+            <div class="field"><label>Merged since</label><input id="h-since" value="2026-10-15" /></div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:14px;">
+            <button class="btn" onclick="confirmHarvestStart()">Start Harvest ($0)</button>
+            <button class="btn danger" onclick="confirmHarvestStop()">Stop</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mt">
+      <div class="card-hd">
+        <span>All ${h.total} Verified Bugs</span>
+        <input value="${esc(BUG_SEARCH)}" oninput="BUG_SEARCH=this.value; renderStage();" placeholder="Filter by repo, language, or keyword..." style="background:var(--bg);color:var(--text);border:1px solid var(--border-strong);border-radius:6px;padding:5px 10px;width:260px;" />
+      </div>
+      <div style="max-height:360px;overflow-y:auto;">
+        <table>
+          <thead><tr><th>Lang</th><th>Repo & PR</th><th>Bug Title</th><th class="num">Size</th><th class="num">Merged</th></tr></thead>
+          <tbody>
+            ${rows.slice(0, 80).map(t => `
+              <tr>
+                <td><span class="badge ${esc(t.lang)}">${esc(t.lang.toUpperCase())}</span></td>
+                <td class="mono" style="font-size:12px;">${esc(t.repo.split('/').pop())} #${t.pr}</td>
+                <td>${esc(t.title)}</td>
+                <td class="num">${t.lines}L</td>
+                <td class="num" style="color:var(--muted);">${esc(t.merged_at)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+/* ---------- STEP 2: RECORD KIMI (DEFAULT LIVE FLOOR!) ---------- */
+function renderCollectStep() {
+  const c = STATE.collect;
+  const workers = c.active_workers || [];
+  const recents = c.recent_results || [];
+  return `
+    <div class="stage-intro">
+      <div>
+        <h2>Step 2 · Record Kimi K3.1 Pro Solving Bugs Offline</h2>
+        <p>Kimi reads the bug report and codebase blindly (no hidden tests, no internet). Every time Kimi passes <strong>2/2</strong> (existing tests + hidden PR regression tests), we keep its raw thinking trace as a training lesson. Failures (1/2) are skipped.</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn secondary sm" onclick="openRaw('collect_batch')">View Raw Log</button>
+        ${c.passed_runs > (STATE.curate.exported_count || 0) ? `<button class="btn sm" onclick="confirmExport()">Pack ${c.passed_runs} Saved Lessons →</button>` : ''}
+      </div>
+    </div>
+
+    ${workers.length ? `
+      <div class="card">
+        <div class="card-hd">
+          <span><span class="dot live" style="margin-right:7px;"></span>Working Right Now — ${workers.length} Parallel Offline Sandboxes</span>
+          <span class="sub">Click any card to watch its full live thinking stream</span>
+        </div>
+        <div class="card-bd">
+          <div class="workers-grid">
+            ${workers.map(w => `
+              <div class="worker" onclick="openRaw('worker:${esc(w.task)}')">
+                <div class="worker-top">
+                  <div style="display:flex;align-items:center;gap:7px;">
+                    <span class="badge ${esc(w.lang)}">${esc((w.lang||'?').toUpperCase())}</span>
+                    <span class="mono" style="font-size:12px;color:var(--muted);">${esc(w.repo || w.task)}${w.pr ? ' #'+w.pr : ''}</span>
+                  </div>
+                  <span class="badge phase">${esc(w.phase || 'Working')}</span>
+                </div>
+                <div class="worker-title">${esc(w.title || w.task)}</div>
+                <div class="worker-meta">
+                  <span>Turn <strong>${w.turns}</strong></span>
+                  <span>Tools <strong>${w.tools}</strong></span>
+                  <span>Output <strong>${fmtK(w.out_tokens)}</strong> tok</span>
+                  <span>Time <strong>${fmtDur(w.elapsed_s)}</strong></span>
+                  <span>Cost <strong>$${(w.cost_usd||0).toFixed(2)}</strong></span>
+                </div>
+                <div class="worker-think">${esc(w.last_think || 'Starting sandbox and reading bug report...')}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    ` : `
+      <div class="card">
+        <div class="card-bd" style="display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;">
+          <div>
+            <strong>No sandboxes running right now.</strong>
+            <div style="color:var(--muted);font-size:13px;">You have <strong>${c.passed_runs} verified 2/2 lessons</strong> collected across ${c.total_runs} unique bugs ($${c.total_cost_usd.toFixed(2)} total).</div>
+          </div>
+          <button class="btn" onclick="selectStep('train')">Proceed to Step 4: Train on Colab G4 →</button>
+        </div>
+      </div>
+    `}
+
+    <div class="grid-main-side mt">
+      <div class="card">
+        <div class="card-hd">
+          <span>Completed Attempts (${c.passed_runs} Saved / ${c.total_runs} Tried)</span>
+          <span class="sub">Click "Read Trace" on any Saved lesson to see what Qwen4 will learn</span>
+        </div>
+        <div style="max-height:420px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Status</th><th>Lang</th><th>Bug</th><th class="num">Turns</th><th class="num">Cost</th><th></th></tr></thead>
+            <tbody>
+              ${recents.map(r => `
+                <tr>
+                  <td>${r.passed ? '<span class="badge saved">✓ SAVED</span>' : '<span class="badge skip">Skipped</span>'}</td>
+                  <td><span class="badge ${esc(r.lang)}">${esc((r.lang||'?').toUpperCase())}</span></td>
+                  <td>
+                    <div style="font-weight:500;">${esc(r.title || r.task)}</div>
+                    <div class="mono" style="font-size:11px;color:var(--quiet);">${esc(r.repo || '')}${r.pr ? ' #'+r.pr : ''}</div>
+                  </td>
+                  <td class="num">${r.turns || 0}</td>
+                  <td class="num">$${(r.cost_usd||0).toFixed(2)}</td>
+                  <td style="text-align:right;">
+                    ${r.passed ? `<button class="btn secondary sm" onclick="inspectTrace('${esc(r.task)}')">Read Trace</button>` : ''}
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div>
+        <div class="card">
+          <div class="card-hd"><span>Saved Lessons by Language</span></div>
+          <div class="card-bd">
+            <table>
+              <thead><tr><th>Language</th><th class="num">Saved</th><th class="num">Rate</th><th class="num">Spent</th></tr></thead>
+              <tbody>
+                ${Object.entries(c.by_lang || {}).sort((a,b) => b[1].passed - a[1].passed).map(([lg, d]) => `
+                  <tr>
+                    <td><span class="badge ${esc(lg)}">${esc(lg.toUpperCase())}</span></td>
+                    <td class="num"><strong>${d.passed}</strong> / ${d.total}</td>
+                    <td class="num">${Math.round(100*d.passed/Math.max(1,d.total))}%</td>
+                    <td class="num">$${d.cost.toFixed(2)}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+            <div style="margin-top:12px;font-size:12px;color:var(--muted);">
+              Silk Compute API health: <strong>${c.proxy.ok_200 || 0}</strong> clean calls · <strong>${c.proxy.retries || 0}</strong> retries.
+            </div>
+          </div>
+        </div>
+
+        <details class="hood">
+          <summary><span>Launch New Collection Batch</span><span style="font-size:11px;">Expand ▾</span></summary>
+          <div class="hood-body">
+            <div class="form-grid">
+              <div class="field">
+                <label>Teacher Model</label>
+                <select id="c-model">
+                  <option value="kimi-k3.1-pro">Kimi K3.1 Pro (Recommended)</option>
+                  <option value="deepseek-v4.1-flash-1214">DeepSeek V4.1 Flash 1214</option>
+                </select>
+              </div>
+              <div class="field"><label>Batch Name</label><input id="c-run" value="batch-next" /></div>
+              <div class="field"><label>Parallel Workers</label><input id="c-wrk" type="number" value="6" /></div>
+              <div class="field"><label>Hard USD Cap</label><input id="c-usd" type="number" step="1" value="10" /></div>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <button class="btn" onclick="confirmCollectStart()">Start Batch</button>
+              <button class="btn danger" onclick="confirmCollectStop()">Stop</button>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+  `;
+}
+
+/* ---------- STEP 3: PACK DATASET & TRACE INSPECTOR ---------- */
+function renderCurateStep() {
+  const cur = STATE.curate;
+  const items = cur.items || [];
+  const c = STATE.collect;
+  const outOfSync = c.passed_runs > cur.exported_count;
+  return `
+    <div class="stage-intro">
+      <div>
+        <h2>Step 3 · Pack Verified Lessons for Qwen4</h2>
+        <p>Converts Kimi's winning 2/2 runs into Qwen4-35B's exact chat & tool-call format. Only Kimi's thinking & tool actions are trained (shown in green) — bug descriptions and file outputs are masked as read-only context.</p>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span class="badge saved">✓ 0 / 7 Eval Bugs Leaked</span>
+        <button class="btn" onclick="confirmExport()">${outOfSync ? `Sync Latest (${c.passed_runs} Lessons)` : 'Re-Export Dataset'}</button>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card"><div class="card-bd"><div style="color:var(--muted);font-size:12px;">Packed Lessons (JSONL)</div><div class="mono" style="font-size:24px;font-weight:700;margin-top:4px;">${cur.exported_count}</div><div style="color:var(--muted);font-size:12px;">${cur.sft_size_mb} MB on disk</div></div></div>
+      <div class="card"><div class="card-bd"><div style="color:var(--muted);font-size:12px;">Total Training Tokens</div><div class="mono" style="font-size:24px;font-weight:700;margin-top:4px;">${fmtK(cur.total_tokens)}</div><div style="color:var(--muted);font-size:12px;">Sliding 32K windows on G4</div></div></div>
+      <div class="card"><div class="card-bd"><div style="color:var(--muted);font-size:12px;">Raw Kimi &lt;think&gt; Tokens</div><div class="mono" style="font-size:24px;font-weight:700;color:var(--cyan);margin-top:4px;">${fmtK(cur.total_think_tokens)}</div><div style="color:var(--muted);font-size:12px;">100% unredacted reasoning</div></div></div>
+    </div>
+
+    <div class="grid-main-side mt">
+      <div class="card">
+        <div class="card-hd">
+          <span>Trace Inspector — See Exactly What Qwen4 Will Learn</span>
+          <span class="sub">${TRACE_ID ? esc(TRACE_ID) : 'Pick a lesson on the right →'}</span>
+        </div>
+        <div class="card-bd" style="max-height:540px;overflow-y:auto;">
+          ${renderTraceViewer()}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><span>Packed Lessons (${items.length})</span></div>
+        <div style="max-height:540px;overflow-y:auto;">
+          <table>
+            <thead><tr><th>Lang</th><th>Lesson</th><th class="num">Tokens</th></tr></thead>
+            <tbody>
+              ${items.map(it => `
+                <tr style="cursor:pointer;${TRACE_ID===it.id?'background:var(--ember-soft);':''}" onclick="inspectTrace('${esc(it.id)}')">
+                  <td><span class="badge ${esc(it.lang)}">${esc((it.lang||'?').toUpperCase())}</span></td>
+                  <td>
+                    <div style="font-weight:500;font-size:12.5px;">${esc((it.repo||'').split('/').pop())} #${it.pr||''}</div>
+                    <div style="font-size:11px;color:var(--muted);">${it.turns} turns · ${fmtK(it.think_tokens)} &lt;think&gt;</div>
+                  </td>
+                  <td class="num">${fmtK(it.approx_tokens)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderTraceViewer() {
+  if (!TRACE_DATA || !TRACE_DATA.record) {
+    return `<div style="color:var(--muted);padding:24px 0;">Click any saved lesson on the right to read Kimi's exact thinking steps, tool calls, and Qwen4 loss mask (green = trained, gray = context only).</div>`;
+  }
+  const msgs = TRACE_DATA.record.messages || [];
+  return msgs.slice(0, 30).map((m, idx) => {
+    const isAsst = m.role === 'assistant';
+    const roleLbl = m.role === 'system' ? 'System Setup' : m.role === 'user' ? 'Bug Report' : m.role === 'assistant' ? 'Kimi Thinking & Action' : `Tool Output (${m.name || 'tool'})`;
+    const tag = isAsst ? '<span class="badge saved">TRAINED (Qwen4 learns this)</span>' : '<span class="badge skip">Context only (masked)</span>';
+    let body = '';
+    if (m.reasoning_content) body += `<div style="color:var(--cyan);font-size:11px;font-weight:700;margin-top:8px;">THINKING:</div><pre class="turn-pre">${esc(m.reasoning_content.slice(0, 1400))}</pre>`;
+    if (m.tool_calls && m.tool_calls.length) body += `<div style="color:var(--ember);font-size:11px;font-weight:700;margin-top:8px;">TOOL CALLS:</div><pre class="turn-pre">${esc(JSON.stringify(m.tool_calls, null, 2).slice(0, 1000))}</pre>`;
+    if (m.content) body += `<pre class="turn-pre">${esc(String(m.content).slice(0, 1000))}</pre>`;
+    return `
+      <div class="turn-box ${isAsst?'trained':'context'}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong>#${idx+1} · ${roleLbl}</strong>
+          ${tag}
+        </div>
+        ${body}
+      </div>
+    `;
+  }).join('');
+}
+
+/* ---------- STEP 4: TRAIN LORA ON COLAB G4 (REPLACES COLABLLM!) ---------- */
+function renderTrainStep() {
+  const s = STATE;
+  const col = s.colab;
+  const tr = s.train;
+  const vms = col.assignments || [];
+  const cu = col.balance != null ? col.balance.toFixed(1) : '--';
+  const hrs = col.balance != null ? Math.floor(col.balance / 11.2) : 0;
+  return `
+    <div class="stage-intro">
+      <div>
+        <h2>Step 4 · Rent Colab G4 (96 GB) & Train Your Qwen4 LoRA</h2>
+        <p>Replaces ColabLLM for training. Requests a Google Colab <strong>G4 · RTX PRO 6000 (96 GB VRAM, 176 GB RAM)</strong>, loads stock Qwen4-35B-A3B BF16 with the 41 GB word-table in CPU RAM, trains your LoRA adapter, and downloads it locally.</p>
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn secondary sm" onclick="fetchState(true); toast('Refreshed Colab CU & VMs');">Refresh Colab</button>
+        <button class="btn secondary sm" onclick="openRaw('g4_train')">Training Log</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <!-- Left: Rent GPU -->
+      <div class="card">
+        <div class="card-hd">
+          <span>1. Google Colab GPU Control</span>
+          <span class="badge ${vms.length?'saved':'skip'}">${vms.length} Active VM${vms.length===1?'':'s'}</span>
+        </div>
+        <div class="card-bd">
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;">
+            <div>
+              <div style="font-size:12px;color:var(--muted);">Compute Balance</div>
+              <div class="mono" style="font-size:28px;font-weight:700;color:var(--ember);">${cu} CU</div>
+            </div>
+            <div style="text-align:right;font-size:12.5px;color:var(--muted);">
+              <div>G4 96 GB = <strong style="color:var(--text);">11.2 CU/hr</strong></div>
+              <div>~<strong style="color:var(--text);">${hrs} hours</strong> available</div>
+            </div>
+          </div>
+
+          ${vms.length ? `
+            <div style="padding:12px 14px;border-radius:8px;background:var(--green-soft);border:1px solid var(--green-border);margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;">
+                <span style="font-weight:700;color:var(--green);">● Active Colab Session</span>
+                <span class="mono" style="font-size:11.5px;color:var(--text);">Uptime: <strong>${fmtDur(col.uptime_s||0)}</strong> · Burn: <strong>${(col.rate_per_hour||11.2).toFixed(1)} CU/hr</strong></span>
+              </div>
+              ${vms.map(v => `<div class="mono" style="font-size:12px;color:var(--text);">${esc(v)}</div>`).join('')}
+              ${col.box_info ? `<div class="mono" style="font-size:11.5px;color:var(--muted);margin-top:5px;">${esc(col.box_info)}</div>` : ''}
+              <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(63,185,80,0.25);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;">
+                <span>${col.active_gpu_work
+                  ? '<span style="color:var(--ember);font-weight:700;">● Training active — idle watchdog paused</span>'
+                  : (col.watchdog_enabled && col.idle_remaining_s != null
+                      ? `<span style="color:var(--gold);font-weight:700;">⏱ Idle — auto-releasing GPU in ${fmtDur(col.idle_remaining_s)}</span>`
+                      : '<span style="color:var(--muted);">Idle watchdog paused/disabled</span>')}</span>
+                <button class="btn danger sm" onclick="confirmColabTerminate()">Terminate All Colab VMs</button>
+              </div>
+            </div>
+          ` : ''}
+
+          <div style="padding:10px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--border);margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12.5px;">
+            <label style="display:flex;align-items:center;gap:7px;cursor:pointer;">
+              <input type="checkbox" id="wd-en" ${col.watchdog_enabled !== false ? 'checked' : ''} />
+              <span><strong>Auto-release idle GPU</strong> after</span>
+            </label>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <input id="wd-min" type="number" min="1" max="240" value="${col.idle_timeout_min || 10}" style="width:62px;background:var(--bg);color:var(--text);border:1px solid var(--border-strong);border-radius:6px;padding:4px 7px;" />
+              <span style="color:var(--muted);">min</span>
+              <button class="btn secondary sm" onclick="confirmWatchdogSave()">Save</button>
+            </div>
+          </div>
+          ${col.watchdog_last_action ? `<div style="font-size:11.5px;color:var(--gold);margin:-8px 0 12px;">${esc(col.watchdog_last_action)}</div>` : ''}
+
+          <div class="form-grid">
+            <div class="field">
+              <label>GPU Tier</label>
+              <select id="g-acc" onchange="COLAB_CFG.acc=this.value">
+                <option value="WATERFALL" ${COLAB_CFG.acc==='WATERFALL'?'selected':''}>Auto Waterfall: G4 (96G) → H100 (80G) → A100 (80G)</option>
+                <option value="G4" ${COLAB_CFG.acc==='G4'?'selected':''}>G4 Only · RTX PRO 6000 96 GB</option>
+                <option value="H100" ${COLAB_CFG.acc==='H100'?'selected':''}>H100 Only · 80 GB (Fastest)</option>
+                <option value="A100" ${COLAB_CFG.acc==='A100'?'selected':''}>A100 Only · 80 GB High-RAM</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Retry Rounds</label>
+              <input id="g-ret" type="number" value="${COLAB_CFG.ret}" oninput="COLAB_CFG.ret=+this.value||25" />
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;margin-top:14px;">
+            <button class="btn" onclick="confirmColabRequest()">Request Colab GPU…</button>
+            <button class="btn danger" onclick="confirmColabStopReq()">Stop Grab</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Launch Training -->
+      <div class="card">
+        <div class="card-hd">
+          <span>2. Launch BF16 LoRA Training</span>
+          <span class="sub">Base: ${esc(TRAIN_CFG.base)}</span>
+        </div>
+        <div class="card-bd">
+          <div style="font-size:12.5px;color:var(--muted);margin-bottom:10px;">
+            Dataset: <strong style="color:var(--text);">${s.curate.exported_count} packed lessons</strong> (${fmtK(s.curate.total_tokens)} tokens) · ${TRAIN_CFG.base.toLowerCase().includes('inkling') ? 'Rank <strong style="color:var(--text);">r=32, α=64</strong> (96 attn modules · all-GPU)' : 'Rank <strong style="color:var(--text);">r=32, α=32</strong> (250 modules · PLE in RAM)'} · Max Seq <strong style="color:var(--text);">${Number(TRAIN_CFG.seq||16384).toLocaleString()}</strong>
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label>Student Base Model</label>
+            <select id="t-base" onchange="TRAIN_CFG.base=this.value; renderStage();">
+              <option value="Qwen/Qwen4-35B-A3B" ${TRAIN_CFG.base==='Qwen/Qwen4-35B-A3B'?'selected':''}>Qwen/Qwen4-35B-A3B (35B MoE · 250 modules · 41 GB PLE in RAM)</option>
+              <option value="thinkingmachines/Inkling-2-Mini" ${TRAIN_CFG.base==='thinkingmachines/Inkling-2-Mini'?'selected':''}>thinkingmachines/Inkling-2-Mini (26B Looped MoE · 96 attn modules · All-GPU)</option>
+            </select>
+          </div>
+          <div class="form-grid">
+            <div class="field"><label>Epochs</label><input id="t-ep" type="number" value="${TRAIN_CFG.ep}" oninput="TRAIN_CFG.ep=+this.value||2" /></div>
+            <div class="field"><label>Learning Rate</label><input id="t-lr" value="${esc(TRAIN_CFG.lr)}" oninput="TRAIN_CFG.lr=this.value" /></div>
+            <div class="field"><label>Grad Accum</label><input id="t-ga" type="number" value="${TRAIN_CFG.ga}" oninput="TRAIN_CFG.ga=+this.value||4" /></div>
+            <div class="field"><label>Max Context</label><input id="t-seq" type="number" value="${TRAIN_CFG.seq}" oninput="TRAIN_CFG.seq=+this.value||16384" /></div>
+          </div>
+          <label style="display:flex;align-items:center;gap:7px;margin-top:10px;font-size:12.5px;color:var(--muted);cursor:pointer;">
+            <input type="checkbox" id="t-autostop" ${TRAIN_CFG.autoStop !== false ? 'checked' : ''} onchange="TRAIN_CFG.autoStop=this.checked" />
+            <span>Auto-stop Colab VM when finished (uncheck to chain another model)</span>
+          </label>
+          <div style="display:flex;gap:8px;margin-top:12px;">
+            <button class="btn" onclick="confirmTrainStart()">Start G4 Training Run…</button>
+            <button class="btn danger" onclick="confirmTrainStop()">Stop</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-3 mt">
+      <div class="card"><div class="card-bd">
+        <div style="font-size:11.5px;color:var(--muted);">Active Lesson on GPU (click to inspect Kimi trace)</div>
+        <div style="font-size:15px;font-weight:700;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+          ${tr.current_lesson
+            ? `<a href="#" onclick="openLessonModal('${esc(tr.current_lesson.replace(/#w\d+$/,''))}','${esc(tr.current_lesson.replace(/^train_[a-z]+_/,''))}');return false;" style="color:var(--text);text-decoration:underline;text-decoration-color:rgba(255,140,66,0.45);text-underline-offset:3px;"><span class="badge ${esc(tr.current_lang||'python')}" style="margin-right:6px;">${esc((tr.current_lang||'').toUpperCase())}</span>${esc(tr.current_lesson.replace(/^train_[a-z]+_/,''))}</a>`
+            : (tr.status==='running' ? 'Loading model onto GPU…' : 'Idle')}
+        </div>
+        <div class="mono" style="font-size:12px;color:var(--muted);margin-top:4px;">
+          Step <strong>${tr.current_step||0}/${tr.total_steps||'?'}</strong>${tr.total_steps ? ` (${Math.round(100*(tr.current_step||0)/tr.total_steps)}%)` : ''} ${tr.current_micro ? `· micro ${tr.current_micro}` : ''} ${tr.eta_s!=null ? `· ETA <strong>${fmtDur(tr.eta_s)}</strong>` : ''}
+        </div>
+      </div></div>
+      <div class="card"><div class="card-bd">
+        <div style="font-size:11.5px;color:var(--muted);">Live Training Throughput</div>
+        <div class="mono" style="font-size:22px;font-weight:700;color:var(--ember);margin-top:4px;">${tr.tok_s ? Number(tr.tok_s).toLocaleString() + ' tok/s' : '--'}</div>
+        <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px;">
+          ${tr.points.length ? `Loss <strong>${tr.points[tr.points.length-1].loss.toFixed(4)}</strong> (start ${tr.points[0].loss.toFixed(4)})` : (tr.last_loss != null ? `Micro Loss <strong>${tr.last_loss.toFixed(4)}</strong>` : 'Waiting for first micro-step…')}
+        </div>
+      </div></div>
+      <div class="card"><div class="card-bd">
+        <div style="font-size:11.5px;color:var(--muted);">Remote GPU Utilization &amp; Memory</div>
+        <div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;">${tr.vram_peak_gb ? `${tr.vram_peak_gb.toFixed(1)} / ${(tr.vram_total_gb||95).toFixed(0)} GB` : '--'}</div>
+        <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px;">
+          GPU <strong>${tr.gpu_util||0}%</strong> · <strong>${tr.gpu_temp||0}°C</strong> · ${tr.ram_ple_gb === 0 ? 'All-GPU BF16 (0 CPU offload)' : 'PLE 41 GB in CPU RAM'}
+        </div>
+      </div></div>
+    </div>
+
+    <div class="card mt">
+      <div class="card-hd">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span>Live Step 4 Output</span>
+          <button class="btn ${STEP4_LOG==='colab_vm'?'':'secondary'} sm" onclick="setStep4Log('colab_vm')">GPU Grab Log ${(s.managed && s.managed.colab_vm && s.managed.colab_vm.running)?'●':''}</button>
+          <button class="btn ${STEP4_LOG==='g4_train'?'':'secondary'} sm" onclick="setStep4Log('g4_train')">Training Log ${(s.managed && s.managed.g4_train && s.managed.g4_train.running)?'●':''}</button>
+          <button class="btn secondary sm" onclick="toggleStep4Glossary()">${STEP4_GLOSSARY_OPEN ? 'Hide Metric Guide ▲' : 'What do Epoch, Loss &amp; Grad mean? ▼'}</button>
+        </div>
+        <span id="step4-log-meta" class="mono sub"></span>
+      </div>
+      ${STEP4_GLOSSARY_OPEN ? `
+        <div style="padding:12px 16px;background:rgba(255,140,66,0.05);border-bottom:1px solid var(--border);display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px 16px;font-size:12.5px;line-height:1.45;">
+          <div><strong style="color:var(--ember);">Epoch (e.g. 1/2)</strong><br><span style="color:var(--muted);">One full pass through all 46 Kimi lessons (189 windows). <strong>2 epochs</strong> = studying the textbook twice so it absorbs Kimi’s debugging habits without rote memorization.</span></div>
+          <div><strong style="color:var(--ember);">Loss (e.g. 1.44 → 1.05)</strong><br><span style="color:var(--muted);">How surprised the student is by Kimi’s next thinking or code token. <strong>Lower = closer to Kimi.</strong> Starting ~1.4 and trending down toward ~0.7–1.0 is healthy; below ~0.3 risks overfitting.</span></div>
+          <div><strong style="color:var(--cyan);">MICRO (1/4) vs STEP (22/95)</strong><br><span style="color:var(--muted);">Each <strong>MICRO</strong> reads 1 lesson chunk (up to 16K tokens). Every 4 micros (<code>grad_accum=4</code>), one <strong>STEP</strong> updates the LoRA weights. Click any lesson name to read Kimi’s trace!</span></div>
+          <div><strong style="color:var(--green);">Grad &amp; LR (e.g. grad 0.32 · lr 4.6e-5)</strong><br><span style="color:var(--muted);"><strong>Grad</strong> is the size of the weight nudge (0.1–0.6 = calm &amp; healthy; spikes &gt;5 = unstable). <strong>LR</strong> is the step size — warms up, then smoothly coasts down so fine habits lock in.</span></div>
+        </div>
+      ` : ''}
+      <div id="step4-log-box" class="log-box" style="height:260px;flex:none;">Loading live output...</div>
+    </div>
+
+    <div class="card mt">
+      <div class="card-hd">
+        <span>Live Training Loss Curve</span>
+        <span class="sub">${tr.points.length ? `${tr.points.length} steps logged · VRAM peak ${tr.vram_peak_gb.toFixed(1)} GB` : 'Waiting for G4 training run to start'}</span>
+      </div>
+      <div class="card-bd">${renderLossSVG(tr.points || [])}</div>
+    </div>
+  `;
+}
+
+function renderLossSVG(pts) {
+  if (!pts.length) {
+    return `<div style="padding:36px 12px;text-align:center;color:var(--muted);font-size:13px;">Loss curve will plot live here as soon as Step 4 training starts on your Colab G4.</div>`;
+  }
+  const W = 900, H = 200, pad = 34;
+  const losses = pts.map(p => p.loss);
+  const lo = Math.max(0, Math.min(...losses) * 0.9), hi = Math.max(...losses) * 1.08 + 0.05;
+  const xAt = i => pad + (i / Math.max(1, pts.length - 1)) * (W - pad*2);
+  const yAt = v => H - pad - ((v - lo) / Math.max(0.01, hi - lo)) * (H - pad*2);
+  const path = pts.map((p, i) => `${i?'L':'M'}${xAt(i).toFixed(1)},${yAt(p.loss).toFixed(1)}`).join(' ');
+  return `
+    <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;background:#0d0b09;border-radius:8px;">
+      <line x1="${pad}" y1="${H-pad}" x2="${W-pad}" y2="${H-pad}" stroke="rgba(255,255,255,0.12)" />
+      <text x="${pad}" y="18" fill="#a69a8d" font-size="11" font-family="monospace">Loss: ${losses[losses.length-1].toFixed(4)} (start ${losses[0].toFixed(4)})</text>
+      <path d="${path}" fill="none" stroke="#ff6b1a" stroke-width="2.5" />
+    </svg>
+  `;
+}
+
+/* ---------- STEP 5: PATCH LOCAL RIG & FINAL EXAM ---------- */
+function renderExamStep() {
+  const ex = STATE.exam;
+  const board = (ex.leaderboard || []).slice(0, 12);
+  const adapters = (STATE.patch && STATE.patch.adapters) || [];
+  return `
+    <div class="stage-intro">
+      <div>
+        <h2>Step 5 · Patch Local Qwen4 & Grade on Locked Final Exam (swe26)</h2>
+        <p>Attach your finished BF16 LoRA onto your local 8-bit Qwen4-35B MXFP8 and re-run the <strong>6 strictly hidden Nov–Dec 2026 bugs</strong> (zero overlap with training data) to prove real-world gain.</p>
+      </div>
+      <span class="badge saved">Target: Beat Local 1/6 Baseline</span>
+    </div>
+
+    <div class="card">
+      <div class="card-hd">
+        <span>swe26 Final Exam Leaderboard (6 Locked Multi-File Bugs)</span>
+        <span class="sub">100% air-gapped · same harness for every model</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead><tr><th>Tier</th><th>Model</th><th class="num">Solved</th><th>Pass Visual</th><th class="num">Out Tokens</th><th class="num">Cost</th></tr></thead>
+          <tbody>
+            ${board.map(r => {
+              const tierClr = r.tier==='FRONTIER' ? 'saved' : r.tier==='OPEN' ? 'rust' : 'python';
+              const boxes = Object.values(r.tasks || {}).map(ok => `<span style="display:inline-block;width:13px;height:13px;border-radius:3px;margin-right:3px;background:${ok?'var(--green)':'rgba(255,255,255,0.08)'};"></span>`).join('');
+              return `
+                <tr>
+                  <td><span class="badge ${tierClr}">${esc(r.tier)}</span></td>
+                  <td><strong>${esc(r.model)}</strong></td>
+                  <td class="num"><strong>${r.solved}/${r.total}</strong></td>
+                  <td>${boxes}</td>
+                  <td class="num">${fmtK(r.out_tokens)}</td>
+                  <td class="num">${r.cost_usd ? '$'+r.cost_usd.toFixed(2) : '$0.00'}</td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <details class="hood">
+      <summary><span>Under the Hood: Local Adapters (${adapters.length}) & Qwen4 40-Layer LoRA Map (250 Target Modules)</span><span style="font-size:11px;">Expand ▾</span></summary>
+      <div class="hood-body">
+        <p style="margin-top:0;color:var(--muted);font-size:12.5px;">
+          Your LoRA trains <strong>250 linear projections</strong> (500 BF16 tensors) across all 40 decoder layers: 30 Gated DeltaNet layers (orange), 10 Full-Attention layers (blue), and all 40 Shared Experts. The 20.5B word-table (PLE in Layer 1) and MoE routers stay frozen.
+        </p>
+        <div class="layer-grid">
+          ${Array.from({length: 40}, (_, i) => {
+            const isFull = (i + 1) % 4 === 0;
+            const isPle = i === 1;
+            return `<div class="layer-cell ${isFull?'full':'gdn'} ${isPle?'ple':''}" title="Layer ${i}: ${isFull?'Full Attention (4 proj)':'GDN Linear Attn (3 proj)'} + Shared Expert (3 proj)${isPle?' + 41GB PLE frozen in CPU RAM':''}">L${i}<br><span style="font-size:9px;">${isFull?'ATTN':'GDN'}${isPle?'+PLE':''}</span></div>`;
+          }).join('')}
+        </div>
+        ${adapters.length ? `<div class="mt"><strong>Saved Adapter Files:</strong> ${adapters.map(a => `<div class="mono" style="font-size:12px;margin-top:4px;">${esc(a.name)} (${a.size_mb} MB)</div>`).join('')}</div>` : '<div class="mt" style="color:var(--muted);font-size:12.5px;">No trained adapters downloaded yet — run Step 4 (Colab G4) first.</div>'}
+      </div>
+    </details>
+  `;
+}
+
+function renderStage() {
+  const cur = STEP || autoStep();
+  const body = document.getElementById('stage-body');
+  if (cur === 'harvest') body.innerHTML = renderHarvestStep();
+  else if (cur === 'collect') body.innerHTML = renderCollectStep();
+  else if (cur === 'curate') body.innerHTML = renderCurateStep();
+  else if (cur === 'train') { body.innerHTML = renderTrainStep(); loadStep4Log(); }
+  else body.innerHTML = renderExamStep();
+}
+
+function renderAll(isPoll=false) {
+  if (!STATE) return;
+  renderTopHUD();
+  renderHero();
+  renderSteps();
+  const ae = document.activeElement;
+  const editingForm = isPoll && ae && ['INPUT','SELECT','TEXTAREA'].includes(ae.tagName) && document.getElementById('stage-body').contains(ae);
+  if (!editingForm) {
+    renderStage();
+  } else if ((STEP || autoStep()) === 'train') {
+    loadStep4Log();
+  }
+  if (RAW_OPEN) populateRawSelect();
+}
+
+async function fetchState(forceColab=false, isPoll=false) {
+  try {
+    const r = await fetch('/api/state' + (forceColab ? '?force_colab=1' : ''));
+    STATE = await r.json();
+    renderAll(isPoll);
+    if (RAW_OPEN) loadRawLogs();
+  } catch (e) { console.error(e); }
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeConfirm(); closeGuide(); closeRaw(); } });
+fetchState(true, false);
+setInterval(() => fetchState(false, true), 3000);
+</script>
+</body>
+</html>
