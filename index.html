@@ -515,7 +515,7 @@ let RAW_OPEN = false;
 let RAW_SRC = 'collect_batch';
 let STEP4_LOG = 'colab_vm'; // 'colab_vm' | 'g4_train'
 let COLAB_CFG = { acc: 'WATERFALL', ret: 25 };
-let TRAIN_CFG = { ep: 3, lr: '5e-5', ga: 4, seq: 32768 };
+let TRAIN_CFG = { ep: 3, lr: '5e-5', ga: 4, seq: 16384 };
 let BUG_SEARCH = '';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -800,11 +800,17 @@ function formatRichLogEvent(e) {
   if (txt.startsWith('=== ') && txt.endsWith(' ===')) {
     return row('hdr', 'PHASE', `<strong>${esc(txt.replace(/^=+\s*|\s*=+$/g, ''))}</strong>`);
   }
-  const lm = txt.match(/ep=(\d+\/\d+)\s+step=\s*(\d+\/\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB\s+elapsed=(\d+)s/);
+  const mm = txt.match(/MICRO\s+ep=(\S+)\s+micro=(\S+)\s+step=(\d+\/\d+)\s+lesson=(\S+)\s+lang=(\S+)\s+tokens=(\d+)\s+tok_s=(\d+)\s+vram=([0-9.]+\/[0-9.]+GB)\s+util=(\d+)\s+temp=(\d+)\s+loss=([0-9.]+)/);
+  if (mm) {
+    return row('try', `MICRO ${mm[2]}`,
+      `<strong>${esc(mm[4].replace(/^train_[a-z]+_/, ''))}</strong> (${esc(mm[5])}, ${fmtK(+mm[6])} tok) · <strong style="color:var(--ember);">${fmtK(+mm[7])} tok/s</strong>`,
+      `· loss ${mm[11]} · VRAM ${mm[8]} · GPU ${mm[9]}% ${mm[10]}°C`);
+  }
+  const lm = txt.match(/ep=(\d+\/\d+)\s+step=\s*(\d+\/\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?/);
   if (lm) {
     return row('step', `STEP ${lm[2]}`,
-      `Epoch <strong>${lm[1]}</strong> · Loss <strong style="color:var(--ember);">${lm[3]}</strong>`,
-      `· grad ${lm[4]} · lr ${lm[5]} · VRAM ${lm[6]} GB · ${fmtDur(+lm[7])}`);
+      `Epoch <strong>${lm[1]}</strong> · Loss <strong style="color:var(--ember);">${lm[3]}</strong>${lm[7] ? ` · <strong>${fmtK(+lm[7])} tok/s</strong>` : ''}`,
+      `· grad ${lm[4]} · VRAM ${lm[6]} GB · ${fmtDur(+lm[8])}${lm[9] ? ` · ETA ${fmtDur(+lm[9])}` : ''}`);
   }
   if (txt.startsWith('[SAVED]') || txt.startsWith('ADAPTER_READY')) {
     return row('ok', '✓ SAVED', esc(txt));
@@ -1406,13 +1412,13 @@ function renderTrainStep() {
         </div>
         <div class="card-bd">
           <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">
-            Dataset: <strong style="color:var(--text);">${s.curate.exported_count} packed lessons</strong> (${fmtK(s.curate.total_tokens)} tokens) · Rank <strong style="color:var(--text);">r=32, α=32</strong> (250 modules) · Max Seq <strong style="color:var(--text);">32,768</strong>
+            Dataset: <strong style="color:var(--text);">${s.curate.exported_count} packed lessons</strong> (${fmtK(s.curate.total_tokens)} tokens) · Rank <strong style="color:var(--text);">r=32, α=32</strong> (250 modules) · Max Seq <strong style="color:var(--text);">${Number(TRAIN_CFG.seq||16384).toLocaleString()}</strong>
           </div>
           <div class="form-grid">
-            <div class="field"><label>Epochs</label><input id="t-ep" type="number" value="${TRAIN_CFG.ep}" oninput="TRAIN_CFG.ep=+this.value||3" /></div>
+            <div class="field"><label>Epochs</label><input id="t-ep" type="number" value="${TRAIN_CFG.ep}" oninput="TRAIN_CFG.ep=+this.value||2" /></div>
             <div class="field"><label>Learning Rate</label><input id="t-lr" value="${esc(TRAIN_CFG.lr)}" oninput="TRAIN_CFG.lr=this.value" /></div>
             <div class="field"><label>Grad Accum</label><input id="t-ga" type="number" value="${TRAIN_CFG.ga}" oninput="TRAIN_CFG.ga=+this.value||4" /></div>
-            <div class="field"><label>Max Context</label><input id="t-seq" type="number" value="${TRAIN_CFG.seq}" oninput="TRAIN_CFG.seq=+this.value||32768" /></div>
+            <div class="field"><label>Max Context</label><input id="t-seq" type="number" value="${TRAIN_CFG.seq}" oninput="TRAIN_CFG.seq=+this.value||16384" /></div>
           </div>
           <div style="display:flex;gap:8px;margin-top:14px;">
             <button class="btn" onclick="confirmTrainStart()">Start G4 Training Run…</button>
@@ -1420,6 +1426,32 @@ function renderTrainStep() {
           </div>
         </div>
       </div>
+    </div>
+
+    <div class="grid-3 mt">
+      <div class="card"><div class="card-bd">
+        <div style="font-size:11.5px;color:var(--muted);">Active Lesson on GPU (1 job · 46 lessons)</div>
+        <div style="font-size:15px;font-weight:700;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+          ${tr.current_lesson ? `<span class="badge ${esc(tr.current_lang||'python')}" style="margin-right:6px;">${esc((tr.current_lang||'').toUpperCase())}</span>${esc(tr.current_lesson.replace(/^train_[a-z]+_/,''))}` : (tr.status==='running' ? 'Loading model onto GPU…' : 'Idle')}
+        </div>
+        <div class="mono" style="font-size:12px;color:var(--muted);margin-top:4px;">
+          Step <strong>${tr.current_step||0}/${tr.total_steps||'?'}</strong> ${tr.current_micro ? `· micro ${tr.current_micro}` : ''} ${tr.eta_s!=null ? `· ETA <strong>${fmtDur(tr.eta_s)}</strong>` : ''}
+        </div>
+      </div></div>
+      <div class="card"><div class="card-bd">
+        <div style="font-size:11.5px;color:var(--muted);">Live Training Throughput</div>
+        <div class="mono" style="font-size:22px;font-weight:700;color:var(--ember);margin-top:4px;">${tr.tok_s ? fmtK(tr.tok_s) + ' tok/s' : '--'}</div>
+        <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px;">
+          ${tr.points.length ? `Loss <strong>${tr.points[tr.points.length-1].loss.toFixed(4)}</strong> (start ${tr.points[0].loss.toFixed(4)})` : (tr.last_loss != null ? `Micro Loss <strong>${tr.last_loss.toFixed(4)}</strong>` : 'Waiting for first micro-step…')}
+        </div>
+      </div></div>
+      <div class="card"><div class="card-bd">
+        <div style="font-size:11.5px;color:var(--muted);">Remote GPU Utilization &amp; Memory</div>
+        <div class="mono" style="font-size:22px;font-weight:700;margin-top:4px;">${tr.vram_peak_gb ? `${tr.vram_peak_gb.toFixed(1)} / ${(tr.vram_total_gb||95).toFixed(0)} GB` : '--'}</div>
+        <div class="mono" style="font-size:12px;color:var(--muted);margin-top:2px;">
+          GPU <strong>${tr.gpu_util||0}%</strong> · <strong>${tr.gpu_temp||0}°C</strong> · PLE 41 GB in CPU RAM
+        </div>
+      </div></div>
     </div>
 
     <div class="card mt">

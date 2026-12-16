@@ -82,15 +82,29 @@ TRAIN_METRICS: dict = {
     "dataset": None,
     "started_at": None,
     "log_file": str(LOGS_DIR / "g4-train.log"),
-    "points": [],  # [{step, epoch, total_steps, loss, gnorm, lr, vram_gb, elapsed_s}]
+    "points": [],  # [{step, epoch, total_steps, loss, gnorm, lr, vram_gb, tok_s, elapsed_s, eta_s}]
     "vram_peak_gb": 0.0,
+    "vram_total_gb": 95.0,
     "ram_ple_gb": 41.0,
+    "tok_s": 0,
+    "gpu_util": 0,
+    "gpu_temp": 0,
+    "current_lesson": None,
+    "current_lang": None,
+    "current_micro": None,
+    "current_step": 0,
+    "total_steps": 0,
+    "eta_s": None,
+    "last_loss": None,
     "last_line": "",
     "output_adapter": None,
 }
 
 LOSS_RE = re.compile(
-    r"ep=(\d+)/(\d+)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB\s+elapsed=(\d+)s"
+    r"ep=(\d+)/(\d+)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?"
+)
+MICRO_RE = re.compile(
+    r"MICRO\s+ep=(\d+)/(\d+)\s+micro=(\d+/\d+)\s+step=(\d+)/(\d+)\s+lesson=(\S+)\s+lang=(\S+)\s+tokens=(\d+)\s+tok_s=(\d+)\s+vram=([0-9.]+)/([0-9.]+)GB\s+util=(\d+)\s+temp=(\d+)\s+loss=([0-9.]+)"
 )
 
 
@@ -718,7 +732,7 @@ def _read_trace_detail(task_id: str) -> dict:
     return {"error": f"Task {task_id} not found"}
 
 
-def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict | None = None, on_line=None) -> dict:
+def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict | None = None, on_line=None, on_exit=None) -> dict:
     with PROCS_LOCK:
         prev = PROCS.get(name)
         if prev and prev["proc"].poll() is None:
@@ -747,7 +761,13 @@ def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict 
                     except Exception:
                         pass
         finally:
+            rc = proc.wait()
             lf.close()
+            if on_exit:
+                try:
+                    on_exit(rc)
+                except Exception:
+                    pass
 
     threading.Thread(target=_pump, daemon=True).start()
     return {"ok": True, "pid": proc.pid, "log_path": str(log_path)}
@@ -773,7 +793,7 @@ def _launch_g4_training(cfg: dict) -> dict:
     session = (cfg.get("session") or "kiln-g4").strip()
     accelerator = str(cfg.get("accelerator") or "G4").upper()
     shape = str(cfg.get("shape") or ("hm" if accelerator == "A100" else "st"))
-    max_seq = int(cfg.get("max_seq_len") or 32768)
+    max_seq = int(cfg.get("max_seq_len") or 16384)
     epochs = int(cfg.get("epochs") or 2)
     lr = str(cfg.get("lr") or "5e-5")
     rank = int(cfg.get("rank") or 32)
@@ -876,14 +896,40 @@ echo "=== G4 FOUNDRY JOB COMPLETE ==="
             "started_at": time.time(),
             "points": [],
             "vram_peak_gb": 0.0,
+            "vram_total_gb": 95.0,
+            "tok_s": 0,
+            "gpu_util": 0,
+            "gpu_temp": 0,
+            "current_lesson": None,
+            "current_lang": None,
+            "current_micro": None,
+            "current_step": 0,
+            "total_steps": 0,
+            "eta_s": None,
+            "last_loss": None,
             "last_line": "Launching G4 BF16 LoRA pipeline...",
             "output_adapter": str(out_local / "adapter_bf16.safetensors"),
         })
 
     def _on_line(line: str) -> None:
         s = line.strip()
+        if not s:
+            return
         with TRAIN_METRICS_LOCK:
             TRAIN_METRICS["last_line"] = s[:200]
+            mm = MICRO_RE.search(s)
+            if mm:
+                TRAIN_METRICS["current_micro"] = mm.group(3)
+                TRAIN_METRICS["current_step"] = int(mm.group(4))
+                TRAIN_METRICS["total_steps"] = int(mm.group(5))
+                TRAIN_METRICS["current_lesson"] = mm.group(6)
+                TRAIN_METRICS["current_lang"] = mm.group(7)
+                TRAIN_METRICS["tok_s"] = int(mm.group(9))
+                TRAIN_METRICS["vram_peak_gb"] = max(TRAIN_METRICS["vram_peak_gb"], float(mm.group(10)))
+                TRAIN_METRICS["vram_total_gb"] = float(mm.group(11))
+                TRAIN_METRICS["gpu_util"] = int(mm.group(12))
+                TRAIN_METRICS["gpu_temp"] = int(mm.group(13))
+                TRAIN_METRICS["last_loss"] = float(mm.group(14))
             m = LOSS_RE.search(s)
             if m:
                 pt = {
@@ -895,14 +941,29 @@ echo "=== G4 FOUNDRY JOB COMPLETE ==="
                     "gnorm": float(m.group(6)),
                     "lr": float(m.group(7)),
                     "vram_gb": float(m.group(8)),
-                    "elapsed_s": int(m.group(9)),
+                    "tok_s": int(m.group(9)) if m.group(9) else TRAIN_METRICS.get("tok_s", 0),
+                    "elapsed_s": int(m.group(10)),
+                    "eta_s": int(m.group(11)) if m.group(11) else None,
                 }
                 TRAIN_METRICS["points"].append(pt)
                 TRAIN_METRICS["vram_peak_gb"] = max(TRAIN_METRICS["vram_peak_gb"], pt["vram_gb"])
+                TRAIN_METRICS["current_step"] = pt["step"]
+                TRAIN_METRICS["total_steps"] = pt["total_steps"]
+                if pt["tok_s"]:
+                    TRAIN_METRICS["tok_s"] = pt["tok_s"]
+                if pt["eta_s"] is not None:
+                    TRAIN_METRICS["eta_s"] = pt["eta_s"]
+                TRAIN_METRICS["last_loss"] = pt["loss"]
             if "G4 FOUNDRY JOB COMPLETE" in s:
                 TRAIN_METRICS["status"] = "completed"
+                TRAIN_METRICS["eta_s"] = 0
 
-    return _start_managed("g4_train", [str(runner)], log_path, on_line=_on_line)
+    def _on_exit(rc: int) -> None:
+        with TRAIN_METRICS_LOCK:
+            if TRAIN_METRICS.get("status") == "running":
+                TRAIN_METRICS["status"] = "completed" if rc == 0 else "error"
+
+    return _start_managed("g4_train", [str(runner)], log_path, on_line=_on_line, on_exit=_on_exit)
 
 
 def _resolve_log_source(source: str) -> pathlib.Path | None:
