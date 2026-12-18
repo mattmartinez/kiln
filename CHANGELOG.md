@@ -2,12 +2,15 @@
 
 All notable changes to KILN are listed in this file.
 
-## Unreleased
+## v0.3.0, 2026-12-17
 
-- Split documentation into `docs/colab-compute.md`, `docs/lora-pipeline.md`, `docs/reference.md`, and a concise `README.md`.
-- Applied the Diataxis, Google developer style, STE, Global English, and unslop rules across all repository docs.
-- Clarified in `README.md`, `index.html`, and **How KILN works** that standalone Google Colab compute works for any workload without the LoRA pipeline.
-- Added `skills/kiln/SKILL.md`, `scripts/check-unicode.py`, `.github/workflows/agent-security.yml`, and a **Set up with a coding agent** section in `README.md`.
+- Added full **RunPod Pods** compute support (`runpod_gpu.py`, pure Python stdlib over RunPod REST API v2) with Secure and Community Cloud provisioning, PyTorch 2.12.1 and CUDA 12.8.1 default image, server-side `stopAt` failsafes, direct SSH, `kernels` uninstall and `use_kernels=False` during LoRA training, one-click pod termination, and a four-layer RunPod idle watchdog.
+- Renamed **00 Colab compute** to **00 GPU compute** with compact **RunPod** and **Colab** tabs, separate billing lines in the top telemetry strip, balance runway next to training ETA, honest idle-shutdown status, and **Colab model SKUs** scoped to the Colab tab.
+- Rebuilt the **00 GPU compute** inspector around active jobs: pod or VM cards sit at the top, pod IDs and direct SSH commands stay masked behind **Reveal** with one-click **Copy SSH**, **Stop training** and named **Terminate pod** actions remain distinct, and account and idle controls collapse into one-line rows with **Edit** toggles.
+- Added inline live training logs (newest-first), Stage 2 DPO and SimPO telemetry, external CLI run detection (`logs/g4-train.log` and `logs/runpod*-train.log`), and a three-frame **Lesson filmstrip** (failing test, teacher patch, passing test) on **04 Train**, while replacing duplicated training logs on **00 GPU compute** with a compact pod workload summary.
+- Added live VM provisioning, Hugging Face fetch, weight-loading percentage, and sanitized ColabLLM status logs on **00 GPU compute**.
+- Added a **RunPod · Live** preset to the public interactive demo (`docs/index.html` and `docs/demo-shim.js`) and refreshed all README screenshots.
+- Split documentation into `docs/runpod-compute.md`, `docs/colab-compute.md`, `docs/lora-pipeline.md`, `docs/reference.md`, and a concise `README.md`, and added `skills/kiln/SKILL.md`, `scripts/check-unicode.py`, and `.github/workflows/agent-security.yml`.
 
 ## v0.2.1, 2026-12-16
 

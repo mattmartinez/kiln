@@ -32,6 +32,8 @@ import threading
 import time
 import urllib.parse
 
+import runpod_gpu
+
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_BENCH = pathlib.Path(os.environ.get("KILN_BENCH_DIR", str(pathlib.Path.home() / "bench")))
 SWE26_DIR = pathlib.Path(os.environ.get("KILN_SWE26_DIR", str(DEFAULT_BENCH / "swe26")))
@@ -97,12 +99,40 @@ def _compute_state() -> dict:
                             "context": r.get("facts", {}).get("context", {}).get("v")})
     stage = s.get("stage", "offline")
     active = stage in ("requesting", "uploading", "bootstrapping", "loading", "ready", "stopping")
+    note = s.get("note")
     return {"devices": devices, "recipes": recipes, "stage": stage, "selected": s.get("selected"),
-            "active": active, "idle": s.get("idle_stop_min"), "idle_left": s.get("idle_left_s"),
+            "active": active, "progress": round(float(s.get("progress") or 0.0), 1),
+            "note": note.get("k") if isinstance(note, dict) else None,
+            "idle": s.get("idle_stop_min"), "idle_left": s.get("idle_left_s"),
             "connected": s.get("colab", {}).get("stage") == "connected" and not s.get("fake"),
             "busy": bool(active or s.get("ledger_open") or s.get("downing") or s.get("coupling")
                          or s.get("confirm") or any(r["status"] == "running" for r in s.get("vm_requests", [])))}
 
+
+_COLABLLM_REDACT_RE = re.compile(
+    r"https?://\S+|\b(?:sk-|hf_|gh[pousr]_|github_pat_|rpa_)\S+|\b(?:token|key|nbh)=\S+", re.I
+)
+
+
+def _colabllm_log_events(max_lines: int = 80) -> list[dict]:
+    s = _model_control("status")
+    raw = s.get("log_tail")
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw[-max_lines:]:
+        line = _COLABLLM_REDACT_RE.sub("[redacted]", str(item)).strip()
+        if not line:
+            continue
+        kind = "log"
+        if any(k in line.lower() for k in ("ready", "rc=0", "loaded", "attached")):
+            kind = "ok"
+        elif any(k in line.lower() for k in ("err", "fail", "timeout", "warn")):
+            kind = "warn"
+        elif any(k in line.lower() for k in ("stage=", "loading", "uploading", "request", "boot")):
+            kind = "accent"
+        out.append({"kind": kind, "text": line[:260]})
+    return out
 
 def _save_state(path: pathlib.Path, data: dict) -> None:
     tmp = path.with_suffix(".tmp")
@@ -134,12 +164,17 @@ def _missing_tools() -> dict[str, list[str]]:
         "gpu": [COLABLLM_SCRIPTS / "colab_vm.py", COLABLLM_SCRIPTS / "restore.py", COLAB_PY],
         "qwen4": [TRAIN_DIR / "train_lora.py", COLAB_BIN],
         "inkling": [TRAIN_DIR / "train_lora_inkling.py", COLAB_BIN],
+        "qwen4_trainer": [TRAIN_DIR / "train_lora.py"],
+        "inkling_trainer": [TRAIN_DIR / "train_lora_inkling.py"],
     }
     missing = {}
     for name, paths in groups.items():
         for path in paths:
             if not path.is_file() or not os.access(path, os.X_OK if path in (COLAB_PY, COLAB_BIN) else os.R_OK):
                 missing.setdefault(name, []).append("Colab Python" if path == COLAB_PY else path.name)
+    for tool in ("ssh", "scp"):
+        if not shutil.which(tool):
+            missing.setdefault("runpod", []).append(tool)
     return missing
 
 
@@ -147,24 +182,36 @@ def _validate_control(path: str, body: dict) -> None:
     # Local training scripts can supply file paths to the runner, not the web client.
     if path == "/api/train/start" and any(k in body for k in ("dataset_path", "simpo_dataset", "run_label", "revision")):
         raise ValueError("Local training option")
-    if path in ("/api/train/start", "/api/collect/start", "/api/colab/request", "/api/colab/model"):
+    if path == "/api/runpod/key":
+        if body.get("clear") is True:
+            return
+        key = body.get("api_key")
+        if not isinstance(key, str) or not 16 <= len(key.strip()) <= 256 or any(ch.isspace() for ch in key.strip()):
+            raise ValueError("Invalid RunPod API key")
+        return
+    if path in ("/api/train/start", "/api/collect/start", "/api/colab/request", "/api/colab/model", "/api/runpod/request"):
         if body.get("confirm_billing") is not True:
             raise ValueError("Billing confirmation required")
-    if path in ("/api/colab/terminate", "/api/colab/model/stop") and body.get("confirm_terminate") is not True:
+    if path in ("/api/colab/terminate", "/api/colab/model/stop", "/api/runpod/terminate") and body.get("confirm_terminate") is not True:
         raise ValueError("Termination confirmation required")
-    for key in ("session", "endpoint", "run", "label", "thinking", "model"):
-        if key in body and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", body[key]):
+    for key in ("session", "endpoint", "run", "label", "thinking", "model", "pod_id", "name"):
+        if key in body and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", str(body[key])):
             raise ValueError(f"Invalid {key}")
     if "since" in body:
         time.strptime(body["since"], "%Y-%m-%d")
-    for key in ("auto_stop", "watchdog_enabled"):
+    for key in ("auto_stop", "watchdog_enabled", "all", "clear"):
         if key in body and type(body[key]) is not bool:
             raise ValueError(f"Invalid {key}")
     for key, limit in {"retries": 500, "backoff": 300, "workers": 128, "epochs": 100,
                        "max_seq_len": 131072, "rank": 1024, "alpha": 4096, "grad_accum": 1024,
-                       "per_repo": 10000, "min_lines": 1000000, "idle_timeout_min": 240}.items():
+                       "per_repo": 10000, "min_lines": 1000000, "idle_timeout_min": 240,
+                       "min_ram_gb": 2048, "disk_gb": 500, "volume_gb": 2000}.items():
         if key in body and (type(body[key]) is not int or not 1 <= body[key] <= limit):
             raise ValueError(f"Invalid {key}")
+    if "stop_after_hours" in body:
+        hrs = body["stop_after_hours"]
+        if type(hrs) not in (float, int) or not math.isfinite(hrs) or not 0.5 <= float(hrs) <= 24.0:
+            raise ValueError("Invalid stop_after_hours")
     if "max_total_usd" in body:
         budget = body["max_total_usd"]
         if type(budget) not in (float, int) or not math.isfinite(budget) or budget < 0.01:
@@ -173,6 +220,19 @@ def _validate_control(path: str, body: dict) -> None:
         rate = str(body["lr"])
         if not re.fullmatch(r"(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?", rate) or not 0 < float(rate) <= 1:
             raise ValueError("Invalid learning rate")
+    if path.startswith("/api/runpod/"):
+        if path == "/api/runpod/request":
+            gpu_id = body.get("gpu_id", "WATERFALL")
+            if gpu_id != "WATERFALL" and gpu_id not in runpod_gpu.RUNPOD_GPU_BY_ID:
+                raise ValueError("Invalid RunPod GPU")
+            if body.get("cloud", "SECURE") not in ("SECURE", "COMMUNITY"):
+                raise ValueError("Invalid RunPod cloud")
+            image = body.get("image", runpod_gpu.RUNPOD_DEFAULT_IMAGE)
+            if not isinstance(image, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{1,180}", image):
+                raise ValueError("Invalid container image")
+        return
+    if "backend" in body and body["backend"] not in ("colab", "runpod"):
+        raise ValueError("Invalid compute backend")
     if body.get("shape", "st") not in ("st", "hm"):
         raise ValueError("Invalid GPU shape")
     if path in ("/api/colab/request", "/api/colab/model"):
@@ -182,7 +242,7 @@ def _validate_control(path: str, body: dict) -> None:
             raise ValueError("Invalid accelerator or shape")
         if path == "/api/colab/model" and not isinstance(body.get("recipe"), str):
             raise ValueError("Missing recipe")
-    elif body.get("accelerator", "G4") not in ("G4", "A100", "H100"):
+    elif body.get("backend", "colab") != "runpod" and body.get("accelerator", "G4") not in ("G4", "A100", "H100"):
         raise ValueError("Invalid training accelerator")
     if body.get("base_model", "Qwen/Qwen4-35B-A3B") not in ("Qwen/Qwen4-35B-A3B", "thinkingmachines/Inkling-2-Mini"):
         raise ValueError("Invalid student model")
@@ -211,42 +271,412 @@ COLAB_CACHE: dict = {
     "watchdog_last_action": None,
     "error": None,
 }
-COLAB_CACHE.update(_read_state(IDLE_SETTINGS))
+_SAVED_IDLE = _read_state(IDLE_SETTINGS)
+for _k in ("idle_timeout_min", "watchdog_enabled"):
+    if _k in _SAVED_IDLE:
+        COLAB_CACHE[_k] = _SAVED_IDLE[_k]
 
-# Parsed live G4 training metrics
-TRAIN_METRICS_LOCK = threading.Lock()
-TRAIN_METRICS: dict = {
-    "status": "idle",
-    "endpoint": None,
-    "dataset": None,
-    "started_at": None,
-    "log_file": str(LOGS_DIR / "g4-train.log"),
-    "points": [],  # [{step, epoch, total_steps, loss, gnorm, lr, vram_gb, tok_s, elapsed_s, eta_s}]
-    "vram_peak_gb": 0.0,
-    "vram_total_gb": 95.0,
-    "ram_ple_gb": 41.0,
-    "tok_s": 0,
-    "gpu_util": 0,
-    "gpu_temp": 0,
-    "current_lesson": None,
-    "current_lang": None,
-    "current_micro": None,
-    "current_step": 0,
-    "total_steps": 0,
-    "eta_s": None,
-    "last_loss": None,
-    "last_line": "",
-    "output_adapter": None,
+# Cached RunPod Pods & balance probe (refreshed asynchronously / on-demand every 15s)
+RUNPOD_CACHE_LOCK = threading.Lock()
+RUNPOD_CACHE: dict = {
+    "ts": 0.0,
+    "configured": False,
+    "key_source": None,
+    "balance_usd": None,
+    "billing_mode": None,
+    "rate_per_hour_usd": 0.0,
+    "pods": [],
+    "gpus": runpod_gpu.RUNPOD_GPUS,
+    "default_image": runpod_gpu.RUNPOD_DEFAULT_IMAGE,
+    "ssh_key_ready": False,
+    "vm_first_seen": None,
+    "idle_since": None,
+    "idle_timeout_min": int(_SAVED_IDLE.get("runpod_idle_timeout_min", 10)),
+    "watchdog_enabled": bool(_SAVED_IDLE.get("runpod_watchdog_enabled", True)),
+    "watchdog_last_action": None,
+    "active_gpu_work": False,
+    "error": None,
 }
-TRAIN_METRICS.update(_read_state(TRAIN_HISTORY))
 
+# Parsed live G4 / RunPod training metrics
+TRAIN_METRICS_LOCK = threading.Lock()
 LOSS_RE = re.compile(
     r"ep=(\d+)/(\d+)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?"
 )
 MICRO_RE = re.compile(
     r"MICRO\s+ep=(\d+)/(\d+)\s+micro=(\d+/\d+)\s+step=(\d+)/(\d+)\s+lesson=(\S+)\s+lang=(\S+)\s+tokens=(\d+)\s+tok_s=(\d+)\s+vram=([0-9.]+)/([0-9.]+)GB\s+util=(\d+)\s+temp=(\d+)\s+loss=([0-9.]+)"
 )
+SIMPO_RE = re.compile(
+    r"(SIMPO|DPO)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+margin=([+-]?[0-9.]+)\s+pref_acc=([0-9.]+)%\s+gnorm=([0-9.]+)\s+vram_peak=([0-9.]+)GB"
+)
+FETCH_RE = re.compile(
+    r"Fetching\s+\d+\s+files:\s*(\d+)%\|[^|]*\|\s*(\d+/\d+)(?:\s*\[[^<\]]*<([^,\]]+))?"
+)
+LOAD_RE = re.compile(
+    r"Loading\s+(?:weights|checkpoint shards):\s*(\d+)%\|[^|]*\|\s*(\d+/\d+)(?:\s*\[[^<\]]*<([^,\]]+))?"
+)
 
+
+def _new_train_metrics(**overrides) -> dict:
+    base = {
+        "status": "idle",
+        "external": False,
+        "provider": "colab",
+        "pod_id": None,
+        "gpu_name": None,
+        "cost_per_hour_usd": None,
+        "base_model": None,
+        "run_title": None,
+        "stage": "sft",
+        "pref_mode": None,
+        "phase": "Idle",
+        "phase_detail": "",
+        "phase_eta": None,
+        "progress_pct": None,
+        "endpoint": None,
+        "dataset": None,
+        "pref_dataset": None,
+        "started_at": None,
+        "log_file": str(LOGS_DIR / "g4-train.log"),
+        "log_source": "g4_train",
+        "log_age_s": None,
+        "points": [],  # [{step, epoch, total_steps, loss, gnorm, lr, vram_gb, tok_s, elapsed_s, eta_s}]
+        "vram_peak_gb": 0.0,
+        "vram_total_gb": 95.0,
+        "ram_ple_gb": 41.0,
+        "tok_s": 0,
+        "gpu_util": None,
+        "gpu_temp": None,
+        "current_lesson": None,
+        "current_lang": None,
+        "current_micro": None,
+        "current_step": 0,
+        "total_steps": 0,
+        "simpo_step": 0,
+        "simpo_total_steps": 0,
+        "simpo_loss": None,
+        "simpo_margin": None,
+        "simpo_pref_acc": None,
+        "simpo_gnorm": None,
+        "eta_s": None,
+        "last_loss": None,
+        "last_line": "",
+        "output_adapter": None,
+    }
+    base.update(overrides)
+    return base
+
+
+TRAIN_METRICS: dict = _new_train_metrics()
+TRAIN_METRICS.update(_read_state(TRAIN_HISTORY))
+_EXT_TRAIN_CACHE: dict[str, dict] = {}
+
+
+def _apply_train_line(metrics: dict, line: str) -> None:
+    s = line.strip()
+    if not s:
+        return
+    s_clean = re.sub(r"^\[\d{2}:\d{2}:\d{2}\]\s*", "", s)
+    metrics["last_line"] = runpod_gpu.KEY_REDACT_RE.sub("[redacted]", s)[:200]
+    ep_m = re.search(r"(?:attached to live assignment|Adopting live Colab [^(]+\()\s*([A-Za-z0-9._-]+)", s_clean)
+    if ep_m:
+        metrics["endpoint"] = ep_m.group(1)
+    rp_att = re.search(r"Attaching to already-running RunPod pod\s+([A-Za-z0-9_-]+)", s_clean)
+    if rp_att:
+        metrics.update({"provider": "runpod", "pod_id": rp_att.group(1), "endpoint": rp_att.group(1),
+                        "phase": "Connecting to RunPod pod", "phase_detail": rp_att.group(1), "phase_eta": None, "progress_pct": 2})
+    rp_prov = re.search(r"PROVISIONED\s+pod_id=([A-Za-z0-9_-]+)\s*\|\s*gpu=([^|]+)\|\s*cloud=([A-Z]+)\s*\|\s*cost=([0-9.]+)", s_clean)
+    if rp_prov:
+        metrics.update({"provider": "runpod", "pod_id": rp_prov.group(1), "endpoint": rp_prov.group(1),
+                        "gpu_name": rp_prov.group(2).strip(), "cost_per_hour_usd": float(rp_prov.group(4)),
+                        "phase": "Provisioned RunPod pod", "phase_detail": rp_prov.group(2).strip(), "progress_pct": 4})
+    rp_poll = re.search(r"poll=\d+\s+status=([A-Z]+)\s+cost=([0-9.]+)", s_clean)
+    if rp_poll:
+        metrics["provider"] = "runpod"
+        metrics["cost_per_hour_usd"] = float(rp_poll.group(2))
+    det_gpu = re.search(r"Detected GPU:\s+(.+?)\s*\(([0-9.]+)\s*GB\s*VRAM\)", s_clean)
+    if det_gpu:
+        metrics["gpu_name"] = det_gpu.group(1).strip()
+        metrics["vram_total_gb"] = float(det_gpu.group(2))
+    if re.search(r"===\s*\[0/5\]", s_clean):
+        metrics.update({"provider": "colab", "phase": "Adopting Colab session", "phase_detail": "", "phase_eta": None, "progress_pct": 2})
+    elif re.search(r"===\s*\[1/6\]\s*Provisioning RunPod", s_clean):
+        metrics.update({"provider": "runpod", "phase": "Provisioning RunPod pod", "phase_detail": "", "phase_eta": None, "progress_pct": 2})
+    elif re.search(r"===\s*\[2/6\]\s*Waiting for pod", s_clean):
+        metrics.update({"provider": "runpod", "phase": "Waiting for RunPod SSH", "phase_detail": "", "phase_eta": None, "progress_pct": 5})
+    elif "SSH_READY!" in s_clean:
+        metrics.update({"provider": "runpod", "phase": "RunPod SSH connected", "progress_pct": 6})
+    elif "[restore] box:" in s_clean:
+        metrics.update({"phase": "Connected to Colab GPU", "progress_pct": 5})
+    elif re.search(r"===\s*\[\d+/\d+\]\s*(?:Installing|Verifying GPU)", s_clean):
+        metrics.update({"phase": "Installing packages", "phase_detail": "", "phase_eta": None, "progress_pct": 8})
+    elif re.search(r"===\s*\[\d+/\d+\]\s*Uploading", s_clean):
+        metrics.update({"phase": "Uploading trainer & dataset", "phase_detail": "", "phase_eta": None, "progress_pct": 12})
+    elif re.search(r"===\s*\[\d+/\d+\]\s*Downloading", s_clean):
+        metrics.update({"phase": "Downloading adapters", "phase_detail": "", "phase_eta": None, "progress_pct": 98})
+    elif re.search(r"===\s*\[CLEANUP\]", s_clean):
+        metrics.update({"phase": "Terminating RunPod pod", "phase_detail": "", "phase_eta": None, "progress_pct": 99})
+    run_m = re.search(r"===\s*\[\d+/\d+\]\s*Running\s+(.+?)(?:\s*\(|\s*===)", s_clean)
+    if run_m:
+        title = run_m.group(1).strip()
+        metrics["run_title"] = title
+        metrics["phase"] = "Starting training"
+        if not metrics.get("base_model"):
+            if "inkling" in title.lower():
+                metrics["base_model"] = "thinkingmachines/Inkling-2-Mini"
+                metrics["ram_ple_gb"] = 0.0
+            elif "qwen" in title.lower():
+                metrics["base_model"] = "Qwen/Qwen4-35B-A3B"
+                metrics["ram_ple_gb"] = 41.0
+    tok_m = re.search(r"Loading tokenizer for\s+([^\s(]+)", s_clean)
+    if tok_m:
+        bm = tok_m.group(1).strip()
+        metrics["base_model"] = bm
+        metrics["ram_ple_gb"] = 0.0 if "inkling" in bm.lower() else 41.0
+        metrics.update({"phase": "Loading tokenizer", "phase_detail": bm, "phase_eta": None, "progress_pct": 15})
+    ds_m = re.search(r"Prepared\s+(\d+)\s+.*?\bwindows from\s+(\S+)", s_clean)
+    if ds_m:
+        metrics["dataset"] = ds_m.group(2)
+        metrics.update({"phase": "Dataset ready", "phase_detail": f"{ds_m.group(1)} windows", "phase_eta": None, "progress_pct": 18})
+    pf_m = re.search(r"Prepared\s+(\d+)\s+.*?\bpairs from\s+(\S+)", s_clean)
+    if pf_m:
+        metrics["pref_dataset"] = pf_m.group(2)
+    elif re.search(r"^Loading\s+\S+.*(?:BF16|into host RAM)", s_clean):
+        metrics.update({"phase": "Loading model weights", "phase_detail": "Fetching / loading checkpoint", "phase_eta": None, "progress_pct": 20})
+    fm = FETCH_RE.search(s_clean)
+    if fm:
+        eta = (fm.group(3) or "").strip()
+        metrics.update({
+            "phase": "Downloading model files",
+            "progress_pct": int(fm.group(1)),
+            "phase_detail": f"{fm.group(2)} files",
+            "phase_eta": None if eta in ("", "?") else eta,
+        })
+    lm = LOAD_RE.search(s_clean)
+    if lm:
+        eta = (lm.group(3) or "").strip()
+        metrics.update({
+            "phase": "Loading model weights",
+            "progress_pct": int(lm.group(1)),
+            "phase_detail": f"{lm.group(2)} tensors",
+            "phase_eta": None if eta in ("", "?") else eta,
+        })
+    if "Model placed cleanly!" in s_clean or s_clean.startswith("Injected "):
+        metrics.update({"phase": "Model loaded on GPU", "phase_eta": None, "progress_pct": 100})
+    ad_m = re.search(r"^ADAPTER_READY\s+(.+)$", s_clean)
+    if ad_m:
+        metrics["output_adapter"] = ad_m.group(1).strip().split(" | ", 1)[0].strip()
+        metrics.update({"phase": "Adapter ready", "progress_pct": 99})
+    if "Precomputing frozen Stage-1 reference log-probs" in s_clean:
+        metrics.update({"stage": "dpo", "pref_mode": "dpo", "phase": "Caching DPO reference log-probs", "phase_detail": "", "phase_eta": None, "progress_pct": 5})
+    st2_m = re.search(r"STAGE 2:\s*(?:Inkling\s+)?(SimPO|DPO)", s_clean, re.I)
+    if st2_m:
+        mode = st2_m.group(1).lower()
+        label = "DPO" if mode == "dpo" else "SimPO"
+        metrics.update({"stage": mode, "pref_mode": mode, "phase": f"Starting Stage 2 {label}", "phase_detail": "", "phase_eta": None, "progress_pct": 0})
+    mm = MICRO_RE.search(s_clean)
+    if mm:
+        step_n, step_tot = int(mm.group(4)), int(mm.group(5))
+        metrics["stage"] = "sft"
+        metrics["phase"] = "Training LoRA (SFT)"
+        metrics["phase_detail"] = f"Step {step_n}/{step_tot} · micro {mm.group(3)}"
+        metrics["phase_eta"] = None
+        if step_tot:
+            metrics["progress_pct"] = round(100.0 * max(0, step_n - 1) / step_tot, 1)
+        metrics["current_micro"] = mm.group(3)
+        metrics["current_step"] = step_n
+        metrics["total_steps"] = step_tot
+        metrics["current_lesson"] = mm.group(6)
+        metrics["current_lang"] = mm.group(7)
+        metrics["tok_s"] = int(mm.group(9))
+        metrics["vram_peak_gb"] = max(metrics["vram_peak_gb"], float(mm.group(10)))
+        metrics["vram_total_gb"] = float(mm.group(11))
+        metrics["gpu_util"] = int(mm.group(12))
+        metrics["gpu_temp"] = int(mm.group(13))
+        metrics["last_loss"] = float(mm.group(14))
+    m = LOSS_RE.search(s_clean)
+    if m:
+        metrics["stage"] = "sft"
+        pt = {
+            "epoch": int(m.group(1)),
+            "total_epochs": int(m.group(2)),
+            "step": int(m.group(3)),
+            "total_steps": int(m.group(4)),
+            "loss": float(m.group(5)),
+            "gnorm": float(m.group(6)),
+            "lr": float(m.group(7)),
+            "vram_gb": float(m.group(8)),
+            "tok_s": int(m.group(9)) if m.group(9) else metrics.get("tok_s", 0),
+            "elapsed_s": int(m.group(10)),
+            "eta_s": int(m.group(11)) if m.group(11) else None,
+        }
+        metrics["points"].append(pt)
+        metrics["vram_peak_gb"] = max(metrics["vram_peak_gb"], pt["vram_gb"])
+        metrics["current_step"] = pt["step"]
+        metrics["total_steps"] = pt["total_steps"]
+        metrics["phase"] = "Training LoRA (SFT)"
+        metrics["phase_detail"] = f"Step {pt['step']}/{pt['total_steps']} · ep {pt['epoch']}/{pt['total_epochs']}"
+        metrics["phase_eta"] = None
+        if pt["total_steps"]:
+            metrics["progress_pct"] = round(100.0 * pt["step"] / pt["total_steps"], 1)
+        if pt["tok_s"]:
+            metrics["tok_s"] = pt["tok_s"]
+        if pt["eta_s"] is not None:
+            metrics["eta_s"] = pt["eta_s"]
+        metrics["last_loss"] = pt["loss"]
+    sm = SIMPO_RE.search(s_clean)
+    if sm:
+        mode = sm.group(1).lower()
+        label = "DPO" if mode == "dpo" else "SimPO"
+        s_step, s_tot = int(sm.group(2)), int(sm.group(3))
+        metrics["stage"] = mode
+        metrics["pref_mode"] = mode
+        metrics["phase"] = f"Training {label}"
+        metrics["phase_detail"] = f"Step {s_step}/{s_tot}"
+        metrics["phase_eta"] = None
+        if s_tot:
+            metrics["progress_pct"] = round(100.0 * s_step / s_tot, 1)
+        metrics["simpo_step"] = s_step
+        metrics["simpo_total_steps"] = s_tot
+        metrics["simpo_loss"] = float(sm.group(4))
+        metrics["simpo_margin"] = float(sm.group(5))
+        metrics["simpo_pref_acc"] = float(sm.group(6))
+        metrics["simpo_gnorm"] = float(sm.group(7))
+        metrics["vram_peak_gb"] = max(metrics["vram_peak_gb"], float(sm.group(8)))
+    if "G4 FOUNDRY JOB COMPLETE" in s_clean or "RUNPOD FOUNDRY JOB COMPLETE" in s_clean:
+        metrics.update({"status": "completed", "phase": "Complete", "phase_eta": None, "progress_pct": 100, "eta_s": 0})
+
+
+def _train_log_candidates() -> list[tuple[str, pathlib.Path]]:
+    """Return candidate training logs (provider, path), including external RunPod logs."""
+    found: list[tuple[str, pathlib.Path]] = []
+    seen: set[pathlib.Path] = set()
+    for p in sorted(LOGS_DIR.glob("runpod*-train.log"), key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True):
+        rp = p.resolve()
+        if rp not in seen and p.is_file():
+            seen.add(rp)
+            found.append(("runpod", p))
+    for prov, p in (("runpod", LOGS_DIR / "runpod-train.log"), ("colab", LOGS_DIR / "g4-train.log")):
+        rp = p.resolve()
+        if rp not in seen and p.is_file():
+            seen.add(rp)
+            found.append((prov, p))
+    return found
+
+
+def _parse_external_train_log(provider: str, log_path: pathlib.Path) -> tuple[float, dict] | None:
+    try:
+        st = log_path.stat()
+    except OSError:
+        return None
+    key = str(log_path)
+    sig = (st.st_mtime_ns, st.st_size)
+    with TRAIN_METRICS_LOCK:
+        cached = _EXT_TRAIN_CACHE.get(key)
+        if not cached or cached["sig"] != sig:
+            raw = log_path.read_bytes()[-2_000_000:].decode("utf-8", errors="replace").replace("\r", "\n")
+            lines = [ln for ln in raw.splitlines() if ln.strip()]
+            start_idx = None
+            for idx, ln in enumerate(lines):
+                if re.search(r"===\s*\[(?:0/5|1/6)\]", ln):
+                    start_idx = idx
+            if start_idx is None:
+                for idx, ln in enumerate(lines):
+                    if re.search(r"===\s*\[1/5\]", ln):
+                        start_idx = idx
+            run_lines = lines[start_idx or 0:]
+            log_src = "runpod_train" if provider == "runpod" else "g4_train"
+            parsed = _new_train_metrics(
+                external=True,
+                provider=provider,
+                started_at=st.st_mtime,
+                log_file=str(log_path),
+                log_source=log_src,
+            )
+            for ln in run_lines:
+                _apply_train_line(parsed, ln)
+            tail_lines = run_lines[-15:]
+            complete = any(
+                ("G4 FOUNDRY JOB COMPLETE" in ln or "RUNPOD FOUNDRY JOB COMPLETE" in ln)
+                for ln in tail_lines
+            ) or (
+                bool(parsed.get("output_adapter"))
+                and any("[POST-CLEANUP]" in ln for ln in tail_lines)
+            )
+            failed = (not complete) and any(
+                ("FAILED" in ln or "Traceback (most recent call last):" in ln
+                 or "CUDA out of memory" in ln or "RuntimeError:" in ln)
+                for ln in tail_lines
+            )
+            cached = {"sig": sig, "parsed": parsed, "complete": complete, "failed": failed}
+            _EXT_TRAIN_CACHE[key] = cached
+        parsed = dict(cached["parsed"])
+        parsed["points"] = list(cached["parsed"]["points"])
+        complete = cached["complete"]
+        failed = cached["failed"]
+
+    age_s = max(0.0, time.time() - st.st_mtime)
+    if complete:
+        status = "completed"
+    elif failed:
+        status = "error"
+    else:
+        proc_alive = False
+        if age_s <= 900:
+            if parsed.get("provider") == "runpod":
+                pod_id = parsed.get("pod_id") or ""
+                proc_alive = bool(_proc_running("runpod")) or (bool(pod_id) and bool(_proc_running(pod_id)))
+            else:
+                proc_alive = bool(_proc_running("colab exec -s kiln-g4"))
+        if age_s <= 210 or proc_alive:
+            status = "running"
+        elif parsed.get("output_adapter"):
+            status = "completed"
+        elif parsed["points"] or parsed.get("base_model") or parsed.get("run_title") or parsed.get("simpo_step"):
+            status = "stopped"
+        else:
+            status = "idle"
+    parsed["status"] = status
+    parsed["external"] = True
+    parsed["log_age_s"] = int(age_s)
+    return st.st_mtime, parsed
+
+
+def _read_train_state() -> dict:
+    """Return live training metrics from managed process or active/recent external Colab/RunPod logs."""
+    with PROCS_LOCK:
+        managed_running = any(
+            bool(PROCS.get(k) and PROCS[k]["proc"].poll() is None)
+            for k in ("runpod_train", "g4_train")
+        )
+    if managed_running:
+        with TRAIN_METRICS_LOCK:
+            out = dict(TRAIN_METRICS)
+            out["points"] = list(TRAIN_METRICS.get("points") or [])
+            out["external"] = False
+            return out
+
+    ext_items: list[tuple[float, dict]] = []
+    for prov, path in _train_log_candidates():
+        res = _parse_external_train_log(prov, path)
+        if res is not None:
+            ext_items.append(res)
+
+    with TRAIN_METRICS_LOCK:
+        mem = dict(TRAIN_METRICS)
+        mem["points"] = list(TRAIN_METRICS.get("points") or [])
+        mem["external"] = False
+
+    running_ext = [item for item in ext_items if item[1]["status"] == "running"]
+    if running_ext:
+        running_ext.sort(key=lambda item: item[0], reverse=True)
+        return running_ext[0][1]
+    if ext_items:
+        ext_items.sort(key=lambda item: item[0], reverse=True)
+        log_mtime, parsed = ext_items[0]
+        if mem.get("status") == "idle" or log_mtime >= (mem.get("started_at") or 0):
+            return parsed
+    return mem
 
 def _proc_running(cmd_substr: str) -> list[dict]:
     """Detect running local processes (both UI-launched and terminal-launched)."""
@@ -354,6 +784,9 @@ def _refresh_colab_cache(force: bool = False) -> dict:
             (PROCS.get(k) and PROCS[k]["proc"].poll() is None)
             for k in ("g4_train", "colab_vm")
         )
+    if not active_gpu_work:
+        tr = _read_train_state()
+        active_gpu_work = tr.get("status") == "running" and tr.get("provider") != "runpod"
 
     now_ts = time.time()
     with COLAB_CACHE_LOCK:
@@ -422,6 +855,153 @@ def _colab_idle_watchdog_loop() -> None:
                 _refresh_colab_cache(force=True)
         except Exception as e:
             print(f"[watchdog] err: {e}", flush=True)
+
+
+def _refresh_runpod_cache(force: bool = False) -> dict:
+    api_key, key_source = runpod_gpu.resolve_api_key(STATE_DIR)
+    ssh_ready = runpod_gpu.find_ssh_keypair(STATE_DIR) is not None
+    now = time.time()
+    with RUNPOD_CACHE_LOCK:
+        if not api_key:
+            RUNPOD_CACHE.update({
+                "ts": now,
+                "configured": False,
+                "key_source": None,
+                "balance_usd": None,
+                "billing_mode": None,
+                "rate_per_hour_usd": 0.0,
+                "pods": [],
+                "ssh_key_ready": ssh_ready,
+                "vm_first_seen": None,
+                "idle_since": None,
+                "active_gpu_work": False,
+                "error": None,
+            })
+            out = dict(RUNPOD_CACHE)
+            out["uptime_s"] = 0
+            out["idle_s"] = 0
+            out["idle_remaining_s"] = None
+            return out
+        if not force and (now - RUNPOD_CACHE["ts"]) < 15.0 and RUNPOD_CACHE["configured"]:
+            cached = dict(RUNPOD_CACHE)
+            cached["pods"] = list(RUNPOD_CACHE.get("pods") or [])
+            cached["ssh_key_ready"] = ssh_ready
+            if cached.get("vm_first_seen"):
+                cached["uptime_s"] = int(now - cached["vm_first_seen"])
+            else:
+                cached["uptime_s"] = 0
+            if cached.get("idle_since") and cached["watchdog_enabled"]:
+                cached["idle_s"] = int(now - cached["idle_since"])
+                cached["idle_remaining_s"] = max(0, int(cached["idle_timeout_min"] * 60 - cached["idle_s"]))
+            else:
+                cached["idle_s"] = 0
+                cached["idle_remaining_s"] = None
+            return cached
+
+    res = runpod_gpu.fetch_account_state(api_key)
+    pods = res["pods"]
+    active_pods = [p for p in pods if p.get("status") in ("RUNNING", "STARTING", "CREATED")]
+    running_pods = [p for p in pods if p.get("status") == "RUNNING"]
+    rate_usd = round(sum(float(p.get("cost_per_hour") or 0.0) for p in active_pods), 4)
+
+    # 4-layer safety guard: never treat a booting, training, SSH-attached, or GPU-busy RunPod pod as idle.
+    with PROCS_LOCK:
+        active_gpu_work = any(
+            (PROCS.get(k) and PROCS[k]["proc"].poll() is None)
+            for k in ("runpod_train", "runpod_vm")
+        )
+    if not active_gpu_work:
+        tr = _read_train_state()
+        if tr.get("status") == "running" and tr.get("provider") == "runpod":
+            active_gpu_work = True
+    if not active_gpu_work and active_pods:
+        for p in active_pods:
+            rt = p.get("runtime")
+            if p.get("status") != "RUNNING" or rt is None:
+                active_gpu_work = True
+                break
+            if (rt.get("gpu_util") or 0) >= 10:
+                active_gpu_work = True
+                break
+            pid = p.get("id") or ""
+            direct = p.get("ssh_direct") or {}
+            host = direct.get("host") or ""
+            if (pid and _proc_running(pid)) or (host and _proc_running(host)):
+                active_gpu_work = True
+                break
+
+    now_ts = time.time()
+    with RUNPOD_CACHE_LOCK:
+        prev_first = RUNPOD_CACHE.get("vm_first_seen")
+        prev_idle = RUNPOD_CACHE.get("idle_since")
+        if active_pods:
+            vm_first = prev_first or now_ts
+            idle_since = None if (active_gpu_work or not running_pods) else (prev_idle or now_ts)
+        else:
+            vm_first = None
+            idle_since = None
+        RUNPOD_CACHE.update({
+            "ts": now_ts,
+            "configured": True,
+            "key_source": key_source,
+            "balance_usd": res["balance_usd"],
+            "billing_mode": res["billing_mode"],
+            "rate_per_hour_usd": rate_usd,
+            "pods": pods,
+            "ssh_key_ready": ssh_ready,
+            "vm_first_seen": vm_first,
+            "idle_since": idle_since,
+            "active_gpu_work": active_gpu_work,
+            "error": res["error"],
+        })
+        out = dict(RUNPOD_CACHE)
+        out["pods"] = list(pods)
+        out["uptime_s"] = int(now_ts - vm_first) if vm_first else 0
+        out["idle_s"] = int(now_ts - idle_since) if idle_since else 0
+        out["idle_remaining_s"] = (
+            max(0, int(out["idle_timeout_min"] * 60 - out["idle_s"]))
+            if (idle_since and out["watchdog_enabled"])
+            else None
+        )
+        return out
+
+
+def _runpod_idle_watchdog_loop() -> None:
+    """Auto-terminate truly idle RunPod pods after `idle_timeout_min` of zero GPU/training/SSH activity."""
+    while True:
+        time.sleep(20)
+        try:
+            st = _refresh_runpod_cache(force=False)
+            if not st.get("configured") or not st.get("watchdog_enabled") or st.get("active_gpu_work"):
+                continue
+            running_pods = [p for p in (st.get("pods") or []) if p.get("status") == "RUNNING"]
+            if not running_pods:
+                continue
+            rem = st.get("idle_remaining_s")
+            if rem is not None and rem <= 0:
+                # Re-verify live status right before terminating.
+                fresh = _refresh_runpod_cache(force=True)
+                if fresh.get("active_gpu_work") or not fresh.get("watchdog_enabled"):
+                    continue
+                if (fresh.get("idle_remaining_s") or 1) > 0:
+                    continue
+                api_key, _ = runpod_gpu.resolve_api_key(STATE_DIR)
+                if not api_key:
+                    continue
+                terminated = []
+                for p in fresh.get("pods") or []:
+                    if p.get("status") == "RUNNING" and p.get("id"):
+                        ok, _code, _detail = runpod_gpu.terminate_pod(api_key, p["id"])
+                        if ok:
+                            terminated.append(p["id"])
+                if terminated:
+                    msg = f"Auto-terminated idle RunPod pod(s) {', '.join(terminated)} after {fresh['idle_timeout_min']}m inactivity at {time.strftime('%H:%M:%S')}"
+                    print(f"[runpod-watchdog] {msg}", flush=True)
+                    with RUNPOD_CACHE_LOCK:
+                        RUNPOD_CACHE["watchdog_last_action"] = msg
+                    _refresh_runpod_cache(force=True)
+        except Exception as e:
+            print(f"[runpod-watchdog] err: {e}", flush=True)
 
 
 def _read_harvest_state() -> dict:
@@ -910,16 +1490,28 @@ def _read_local_rig() -> dict:
 def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
     """Return full raw turn-by-turn <think>, tool calls, tool outputs, and Qwen4 loss-mask preview."""
     # An attempt is specific to a teacher and batch. A packed lesson can be a different attempt.
-    if not (run or model) and SFT_JSONL_PATH.exists():
-        for ln in SFT_JSONL_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not ln.strip():
-                continue
-            try:
-                rec = json.loads(ln)
-                if rec.get("id") == task_id:
-                    return {"source": "sft_jsonl", "record": rec}
-            except Exception:
-                pass
+    clean_tid = re.sub(r"#w\d+$", "", task_id)
+    base_id = clean_tid.split("__", 1)[0]
+    if not (run or model):
+        candidates = []
+        ds_name = (_read_train_state().get("dataset") or "").strip()
+        if ds_name:
+            ds_path = pathlib.Path(ds_name) if "/" in ds_name else (TRAIN_DIR / ds_name)
+            if ds_path.exists():
+                candidates.append(ds_path)
+        if SFT_JSONL_PATH.exists() and SFT_JSONL_PATH not in candidates:
+            candidates.append(SFT_JSONL_PATH)
+        for ds_path in candidates:
+            for ln in ds_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not ln.strip():
+                    continue
+                try:
+                    rec = json.loads(ln)
+                    if rec.get("id") in (task_id, clean_tid, base_id):
+                        rec["id"] = clean_tid
+                        return {"source": "sft_jsonl", "record": rec}
+                except Exception:
+                    pass
     if TRAIN_RESULTS_PATH.exists():
         for ln in reversed(TRAIN_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines()):
             if not ln.strip():
@@ -930,7 +1522,7 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
                 continue
             if (run and r.get("run") != run) or (model and r.get("model") != model):
                 continue
-            if r.get("task") == task_id and r.get("workdir"):
+            if r.get("task") in (task_id, base_id) and r.get("workdir"):
                 j = pathlib.Path(r["workdir"]) / "stdout.jsonl"
                 if j.exists():
                     msgs = []
@@ -961,6 +1553,214 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
     return {"error": f"Task {task_id} not found"}
 
 
+_FILMSTRIP_CACHE: dict[tuple[str, int, str], dict | None] = {}
+_PRIVATE_PATH_RE = re.compile(r"/(?:home|Users)/[^/\s\"'<>]+")
+
+
+def _extract_filmstrip_from_record(rec: dict, spec: dict, passed_result: dict | None, sample: bool = False) -> dict | None:
+    """Build a three-frame lesson strip (failing test, teacher patch, passing test), or None if evidence is incomplete."""
+    tid = rec.get("id") or ""
+    base = re.sub(r"#w\d+$", "", tid).split("__", 1)[0]
+    test_files = spec.get("post_test_files") or spec.get("test_files") or []
+    if not test_files:
+        return None
+    tf = str(test_files[0])
+    tf_parts = tf.split("/")
+    test_name = "/".join(tf_parts[-2:]) if len(tf_parts) > 1 else tf
+
+    src_set = set(spec.get("src_files") or [])
+    msgs = rec.get("messages") or []
+    best_patch = None
+    seen_edit = False
+    fail_detail = None
+    pass_detail = None
+
+    def _clean_line(s: str, limit: int = 120) -> str:
+        s = re.sub(r"\s+", " ", s.strip())
+        if _PRIVATE_PATH_RE.search(s):
+            return ""
+        return s[:limit]
+
+    def _dedent_diff(raw_lines: list[str]) -> list[str]:
+        bodies = [l[2:] for l in raw_lines]
+        indents = [len(b) - len(b.lstrip(" ")) for b in bodies if b.strip()]
+        trim = min(indents) if indents else 0
+        return [f"{l[0]} {l[2 + trim:].rstrip()[:72]}" for l in raw_lines]
+
+    for idx, msg in enumerate(msgs):
+        if msg.get("role") != "assistant":
+            continue
+        for tc in msg.get("tool_calls") or []:
+            fn = (tc.get("function") or {}).get("name")
+            args = (tc.get("function") or {}).get("arguments")
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except Exception:
+                    args = {}
+            if fn == "edit" and isinstance(args, dict):
+                seen_edit = True
+                if any(k in args for k in ("old_string", "new_string", "oldText", "newText")):
+                    p = str(args.get("path") or "")
+                    if not p or p.startswith("/tmp/"):
+                        continue
+                    old = [l.rstrip().replace("\t", "  ") for l in str(args.get("old_string") or args.get("oldText") or "").splitlines() if l.strip()]
+                    new = [l.rstrip().replace("\t", "  ") for l in str(args.get("new_string") or args.get("newText") or "").splitlines() if l.strip()]
+                    old_set, new_set = set(old), set(new)
+                    rem = [l for l in old if l not in new_set][:2]
+                    add = [l for l in new if l not in old_set][:4]
+                    lines = _dedent_diff([f"- {l}" for l in rem] + [f"+ {l}" for l in add])
+                    if lines:
+                        score = (
+                            1 if p in src_set else 0,
+                            0 if any(x in p.lower() for x in ("test", "doc")) else 1,
+                            1 if (rem and add) else 0,
+                            min(len(lines), 5),
+                        )
+                        if best_patch is None or score > best_patch[0]:
+                            best_patch = (score, p, lines[:5])
+                elif isinstance(args.get("input"), str):
+                    cur_file = ""
+                    diff_lines = []
+                    for ln in args["input"].splitlines():
+                        hm = re.match(r"^\[([^\]#]+)(?:#[^\]]+)?\]$", ln.strip())
+                        if hm:
+                            cur_file = hm.group(1)
+                            continue
+                        if not cur_file or cur_file.startswith("/tmp/"):
+                            continue
+                        if ln.startswith(("+", "-")) and ln[1:].strip():
+                            body = ln[1:].strip()
+                            if body.startswith((".. [", '"""', "'''", "http://", "https://")):
+                                continue
+                            diff_lines.append(f"{ln[0]} {ln[1:].rstrip().replace(chr(9), '  ')}")
+                    if cur_file and diff_lines:
+                        has_code = any(not l[2:].strip().startswith(("#", "//", "*")) for l in diff_lines)
+                        score = (
+                            1 if cur_file in src_set else 0,
+                            0 if any(x in cur_file.lower() for x in ("test", "doc")) else 1,
+                            1 if has_code else 0,
+                            min(len(diff_lines), 5),
+                        )
+                        if best_patch is None or score > best_patch[0]:
+                            best_patch = (score, cur_file, _dedent_diff(diff_lines[:5]))
+            elif fn == "bash" and isinstance(args, dict):
+                out = ""
+                for m2 in msgs[idx + 1:idx + 10]:
+                    if m2.get("role") == "tool" and (not tc.get("id") or m2.get("tool_call_id") == tc.get("id")):
+                        out = str(m2.get("content") or "")
+                        break
+                lines = [l.strip() for l in out.splitlines() if l.strip()]
+                if not seen_edit and not fail_detail:
+                    for l in lines:
+                        if re.search(r"\b(FAILED|FAIL:|AssertionError|panic:|Error:\s+\S|assert\b)", l) and not l.startswith(("fatal: not a git", "jshell>")):
+                            cl = _clean_line(l)
+                            if cl:
+                                fail_detail = cl
+                                break
+                elif seen_edit:
+                    for l in reversed(lines):
+                        if re.search(r"(\d+\s+passed|^ok\s+|\bPASS\b|test result: ok|BUILD SUCCESS|^OK(\s*\(|$))", l):
+                            cl = _clean_line(l)
+                            if cl:
+                                pass_detail = cl
+                                break
+
+    if not best_patch:
+        return None
+    if not fail_detail:
+        parent = str(spec.get("parent_commit") or "")[:8]
+        if parent and spec.get("post_test_files"):
+            fail_detail = f"Fails on parent commit {parent}"
+        else:
+            return None
+    if not pass_detail:
+        if passed_result and passed_result.get("fail_to_pass") and passed_result.get("pass_to_pass"):
+            pass_detail = "Regression and existing tests passed (2/2)"
+        else:
+            return None
+
+    return {
+        "id": base,
+        "title": str(spec.get("title") or base),
+        "lang": str(spec.get("lang") or rec.get("lang") or ""),
+        "test": test_name,
+        "fail": fail_detail,
+        "patch_file": best_patch[1],
+        "patch_lines": best_patch[2],
+        "pass": pass_detail,
+        "sample": bool(sample),
+    }
+
+
+def _lesson_filmstrip(task_id: str | None, ds_name: str = "") -> dict | None:
+    """Return cached 3-frame lesson filmstrip for the active lesson (or sample packed lesson when idle)."""
+    candidates = []
+    if ds_name:
+        p = pathlib.Path(ds_name) if "/" in ds_name else (TRAIN_DIR / ds_name)
+        if p.exists():
+            candidates.append(p)
+    if SFT_JSONL_PATH.exists() and SFT_JSONL_PATH not in candidates:
+        candidates.append(SFT_JSONL_PATH)
+    if not candidates:
+        return None
+    ds_path = candidates[0]
+    try:
+        mtime_ns = ds_path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+    clean_tid = re.sub(r"#w\d+$", "", task_id or "").strip()
+    base_id = clean_tid.split("__", 1)[0] if clean_tid else ""
+    cache_key = (str(ds_path), mtime_ns, base_id or "__sample__")
+    if cache_key in _FILMSTRIP_CACHE:
+        return _FILMSTRIP_CACHE[cache_key]
+
+    mtasks = _load_manifest_tasks()
+    passed_map: dict[str, dict] = {}
+    if TRAIN_RESULTS_PATH.exists():
+        for ln in TRAIN_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if r.get("passed") and r.get("task"):
+                passed_map[str(r["task"])] = r
+
+    result = None
+    try:
+        with ds_path.open("r", encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                if not ln.strip():
+                    continue
+                if base_id and base_id not in ln:
+                    continue
+                try:
+                    rec = json.loads(ln)
+                except Exception:
+                    continue
+                rec_id = str(rec.get("id") or "")
+                rec_base = re.sub(r"#w\d+$", "", rec_id).split("__", 1)[0]
+                if base_id and rec_id not in (task_id, clean_tid, base_id) and rec_base != base_id:
+                    continue
+                spec = mtasks.get(rec_base) or {}
+                fs = _extract_filmstrip_from_record(rec, spec, passed_map.get(rec_base), sample=(not base_id))
+                if fs:
+                    result = fs
+                    break
+                if base_id:
+                    break
+    except OSError:
+        result = None
+
+    if len(_FILMSTRIP_CACHE) > 256:
+        _FILMSTRIP_CACHE.clear()
+    _FILMSTRIP_CACHE[cache_key] = result
+    return result
+
+
 def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict | None = None, on_line=None, on_exit=None) -> dict:
     with PROCS_LOCK:
         prev = PROCS.get(name)
@@ -970,6 +1770,9 @@ def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict 
         lf = log_path.open("w", encoding="utf-8")
         if name == "colab_vm":
             lf.write("Starting GPU request. Waiting for Colab capacity...\n")
+            lf.flush()
+        elif name == "runpod_vm":
+            lf.write("Starting RunPod pod request...\n")
             lf.flush()
         proc = subprocess.Popen(
             cmd,
@@ -1037,10 +1840,169 @@ def _request_gpu(body: dict) -> dict:
                           on_exit=lambda rc: _refresh_colab_cache(force=True))
 
 
+def _request_runpod(body: dict) -> dict:
+    cmd = [
+        sys.executable, "-u", str(HERE / "runpod_gpu.py"), "request",
+        "--gpu-id", str(body.get("gpu_id") or "WATERFALL"),
+        "--cloud", str(body.get("cloud") or "SECURE"),
+        "--image", str(body.get("image") or runpod_gpu.RUNPOD_DEFAULT_IMAGE),
+        "--min-ram-gb", str(int(body.get("min_ram_gb") or 96)),
+        "--disk-gb", str(int(body.get("disk_gb") or 50)),
+        "--volume-gb", str(int(body.get("volume_gb") or 140)),
+        "--stop-after-hours", str(float(body.get("stop_after_hours") or 4.0)),
+        "--retries", str(int(body.get("retries") or 1)),
+        "--backoff", str(int(body.get("backoff") or 10)),
+    ]
+    if body.get("name"):
+        cmd += ["--name", str(body["name"])]
+
+    def on_line(line: str) -> None:
+        if line.startswith("REQ_OK "):
+            try:
+                info = json.loads(line[7:])
+                with PROCS_LOCK:
+                    if "runpod_vm" in PROCS:
+                        PROCS["runpod_vm"]["endpoint"] = info.get("endpoint")
+            except Exception:
+                pass
+            _refresh_runpod_cache(force=True)
+        elif "SSH_READY!" in line or line.startswith("RUNPOD_READY "):
+            _refresh_runpod_cache(force=True)
+
+    return _start_managed("runpod_vm", cmd, LOGS_DIR / "runpod-vm.log", on_line=on_line,
+                          on_exit=lambda rc: _refresh_runpod_cache(force=True))
+
+
+def _launch_runpod_training(cfg: dict, rp_state: dict | None = None) -> dict:
+    """Upload trainer + dataset to an active RunPod pod via SSH/SCP, run LoRA training, download adapter."""
+    if rp_state is None:
+        rp_state = _refresh_runpod_cache(force=True)
+    if not rp_state.get("configured"):
+        return {"ok": False, "error": "Connect your RunPod API key before starting RunPod training."}
+    if rp_state.get("error"):
+        return {"ok": False, "error": rp_state["error"]}
+    running_pods = [p for p in (rp_state.get("pods") or []) if p.get("status") == "RUNNING"]
+    wanted_id = str(cfg.get("pod_id") or "").strip()
+    candidates = [p for p in running_pods if not wanted_id or p["id"] == wanted_id]
+    if len(candidates) != 1:
+        return {"ok": False, "error": "Select one running RunPod pod before starting training."}
+    pod = candidates[0]
+
+    if not SFT_JSONL_PATH.exists():
+        subprocess.run(_export_sft_cmd(), check=False)
+    if not SFT_JSONL_PATH.exists():
+        return {"ok": False, "error": f"No exported {SFT_JSONL_PATH.name} yet"}
+
+    base_model_raw = str(cfg.get("base_model") or "Qwen/Qwen4-35B-A3B").strip()
+    is_inkling = "inkling" in base_model_raw.lower()
+    base_model = (
+        base_model_raw if ("/" in base_model_raw) else ("nokeepai/Inkling-2-Mini-Unbound" if is_inkling else "Qwen/Qwen4-35B-A3B")
+    )
+    revision = str(cfg.get("revision") or "").strip()
+    rslora = bool(cfg.get("rslora", False))
+    dataset_override = str(cfg.get("dataset_path") or "").strip()
+    local_dataset = pathlib.Path(dataset_override) if dataset_override else SFT_JSONL_PATH
+    if not local_dataset.exists():
+        return {"ok": False, "error": f"Dataset not found: {local_dataset}"}
+    simpo_override = str(cfg.get("simpo_dataset") or "").strip()
+    local_simpo = pathlib.Path(simpo_override) if simpo_override and pathlib.Path(simpo_override).exists() else None
+    local_trainer = TRAIN_DIR / ("train_lora_inkling.py" if is_inkling else "train_lora.py")
+    max_seq = int(cfg.get("max_seq_len", 4096 if is_inkling else 16384))
+    epochs = int(cfg.get("epochs", 1 if is_inkling else 2))
+    lr = str(cfg.get("lr") or "5e-5")
+    rank = int(cfg.get("rank") or 32)
+    alpha = int(cfg.get("alpha") or (64 if is_inkling else 32))
+    grad_accum = int(cfg.get("grad_accum", 8 if is_inkling else 4))
+    auto_stop = bool(cfg.get("auto_stop", False))
+    run_label = str(cfg.get("run_label") or "").strip()
+    tag_prefix = run_label or (f"inkling2-{TEACHER_TAG}" if is_inkling else f"qwen4-{TEACHER_TAG}")
+    run_tag = time.strftime(f"{tag_prefix}-runpod-%Y%m%d-%H%M")
+    out_local = ADAPTERS_DIR / run_tag
+    out_local.mkdir(parents=True, exist_ok=True)
+    log_path = LOGS_DIR / "runpod-train.log"
+
+    cmd = [
+        sys.executable, "-u", str(HERE / "runpod_gpu.py"), "train",
+        "--pod-id", pod["id"],
+        "--trainer", str(local_trainer),
+        "--dataset", str(local_dataset),
+        "--output-dir", str(out_local),
+        "--base-model", base_model,
+        "--max-seq-len", str(max_seq),
+        "--epochs", str(epochs),
+        "--lr", lr,
+        "--rank", str(rank),
+        "--alpha", str(alpha),
+        "--grad-accum", str(grad_accum),
+    ]
+    if local_simpo:
+        cmd += ["--pref-dataset", str(local_simpo)]
+    if revision:
+        cmd += ["--revision", revision]
+    if rslora:
+        cmd += ["--rslora"]
+    if auto_stop:
+        cmd += ["--auto-stop"]
+
+    with TRAIN_METRICS_LOCK:
+        TRAIN_METRICS.clear()
+        TRAIN_METRICS.update(_new_train_metrics(
+            status="running",
+            external=False,
+            provider="runpod",
+            pod_id=pod["id"],
+            endpoint=pod["id"],
+            gpu_name=pod.get("gpu_short") or pod.get("gpu_id"),
+            cost_per_hour_usd=pod.get("cost_per_hour"),
+            base_model=base_model,
+            ram_ple_gb=0.0 if is_inkling else 41.0,
+            dataset=str(local_dataset),
+            log_file=str(log_path),
+            log_source="runpod_train",
+            started_at=time.time(),
+            last_line=f"Launching RunPod BF16 LoRA pipeline on {pod['id']}...",
+            output_adapter=str(out_local / "adapter_bf16.safetensors"),
+        ))
+
+    def _on_line(line: str) -> None:
+        with TRAIN_METRICS_LOCK:
+            _apply_train_line(TRAIN_METRICS, line)
+
+    def _on_exit(rc: int) -> None:
+        with TRAIN_METRICS_LOCK:
+            if TRAIN_METRICS.get("status") == "running":
+                TRAIN_METRICS["status"] = "completed" if rc == 0 else "error"
+            _save_state(TRAIN_HISTORY, TRAIN_METRICS)
+        _refresh_runpod_cache(force=True)
+
+    return _start_managed("runpod_train", cmd, log_path, on_line=_on_line, on_exit=_on_exit)
+
+
 def _start_compute(path: str, body: dict) -> dict:
+    if path == "/api/runpod/request":
+        with PROCS_LOCK:
+            if any(k in PROCS and PROCS[k]["proc"].poll() is None for k in ("runpod_vm", "runpod_train")):
+                return {"ok": False, "error": "A RunPod pod request or training run is already in progress."}
+        rp = _refresh_runpod_cache(force=True)
+        if not rp.get("configured"):
+            return {"ok": False, "error": "Connect your RunPod API key first."}
+        if rp.get("error"):
+            return {"ok": False, "error": rp["error"]}
+        return _request_runpod(body)
+
+    if path == "/api/train/start" and body.get("backend") == "runpod":
+        with PROCS_LOCK:
+            if any(k in PROCS and PROCS[k]["proc"].poll() is None for k in ("runpod_vm", "runpod_train", "g4_train")):
+                return {"ok": False, "error": "A GPU request or training run is already in progress."}
+        if _read_train_state().get("status") == "running":
+            return {"ok": False, "error": "An external training run is already active."}
+        return _launch_runpod_training(body)
+
     with PROCS_LOCK:
-        if any(k in PROCS and PROCS[k]["proc"].poll() is None for k in ("colab_vm", "g4_train")):
+        if any(k in PROCS and PROCS[k]["proc"].poll() is None for k in ("colab_vm", "g4_train", "runpod_train")):
             return {"ok": False, "error": "A GPU request or training run is already in progress."}
+    if path == "/api/train/start" and _read_train_state().get("status") == "running":
+        return {"ok": False, "error": "An external training run is already active."}
     compute = _compute_state()
     if compute["busy"]:
         return {"ok": False, "error": "Finish the current ColabLLM session or pending request first."}
@@ -1200,76 +2162,21 @@ echo "=== G4 FOUNDRY JOB COMPLETE ==="
     os.chmod(runner, 0o755)
 
     with TRAIN_METRICS_LOCK:
-        TRAIN_METRICS.update({
-            "status": "running",
-            "base_model": base_model,
-            "ram_ple_gb": 0.0 if is_inkling else 41.0,
-            "dataset": str(SFT_JSONL_PATH),
-            "started_at": time.time(),
-            "points": [],
-            "vram_peak_gb": 0.0,
-            "vram_total_gb": 95.0,
-            "tok_s": 0,
-            "gpu_util": 0,
-            "gpu_temp": 0,
-            "current_lesson": None,
-            "current_lang": None,
-            "current_micro": None,
-            "current_step": 0,
-            "total_steps": 0,
-            "eta_s": None,
-            "last_loss": None,
-            "last_line": "Launching G4 BF16 LoRA pipeline...",
-            "output_adapter": str(out_local / "adapter_bf16.safetensors"),
-        })
+        TRAIN_METRICS.clear()
+        TRAIN_METRICS.update(_new_train_metrics(
+            status="running",
+            external=False,
+            base_model=base_model,
+            ram_ple_gb=0.0 if is_inkling else 41.0,
+            dataset=str(local_dataset),
+            started_at=time.time(),
+            last_line="Launching G4 BF16 LoRA pipeline...",
+            output_adapter=str(out_local / "adapter_bf16.safetensors"),
+        ))
 
     def _on_line(line: str) -> None:
-        s = line.strip()
-        if not s:
-            return
         with TRAIN_METRICS_LOCK:
-            TRAIN_METRICS["last_line"] = s[:200]
-            mm = MICRO_RE.search(s)
-            if mm:
-                TRAIN_METRICS["current_micro"] = mm.group(3)
-                TRAIN_METRICS["current_step"] = int(mm.group(4))
-                TRAIN_METRICS["total_steps"] = int(mm.group(5))
-                TRAIN_METRICS["current_lesson"] = mm.group(6)
-                TRAIN_METRICS["current_lang"] = mm.group(7)
-                TRAIN_METRICS["tok_s"] = int(mm.group(9))
-                TRAIN_METRICS["vram_peak_gb"] = max(TRAIN_METRICS["vram_peak_gb"], float(mm.group(10)))
-                TRAIN_METRICS["vram_total_gb"] = float(mm.group(11))
-                TRAIN_METRICS["gpu_util"] = int(mm.group(12))
-                TRAIN_METRICS["gpu_temp"] = int(mm.group(13))
-                TRAIN_METRICS["last_loss"] = float(mm.group(14))
-            m = LOSS_RE.search(s)
-            if m:
-                pt = {
-                    "epoch": int(m.group(1)),
-                    "total_epochs": int(m.group(2)),
-                    "step": int(m.group(3)),
-                    "total_steps": int(m.group(4)),
-                    "loss": float(m.group(5)),
-                    "gnorm": float(m.group(6)),
-                    "lr": float(m.group(7)),
-                    "vram_gb": float(m.group(8)),
-                    "tok_s": int(m.group(9)) if m.group(9) else TRAIN_METRICS.get("tok_s", 0),
-                    "elapsed_s": int(m.group(10)),
-                    "eta_s": int(m.group(11)) if m.group(11) else None,
-                }
-                TRAIN_METRICS["points"].append(pt)
-                TRAIN_METRICS["vram_peak_gb"] = max(TRAIN_METRICS["vram_peak_gb"], pt["vram_gb"])
-                TRAIN_METRICS["current_step"] = pt["step"]
-                TRAIN_METRICS["total_steps"] = pt["total_steps"]
-                if pt["tok_s"]:
-                    TRAIN_METRICS["tok_s"] = pt["tok_s"]
-                if pt["eta_s"] is not None:
-                    TRAIN_METRICS["eta_s"] = pt["eta_s"]
-                TRAIN_METRICS["last_loss"] = pt["loss"]
-            if "G4 FOUNDRY JOB COMPLETE" in s:
-                TRAIN_METRICS["status"] = "completed"
-                TRAIN_METRICS["eta_s"] = 0
-
+            _apply_train_line(TRAIN_METRICS, line)
     def _on_exit(rc: int) -> None:
         with TRAIN_METRICS_LOCK:
             if TRAIN_METRICS.get("status") == "running":
@@ -1312,6 +2219,23 @@ def _resolve_log_source(source: str) -> pathlib.Path | None:
                 except Exception:
                     pass
         return None
+    if source == "train":
+        lf = _read_train_state().get("log_file")
+        if lf:
+            p = pathlib.Path(lf)
+            if p.exists():
+                return p
+        cands = _train_log_candidates()
+        return cands[0][1] if cands else None
+    if source == "runpod_train":
+        rp_logs = [p for prov, p in _train_log_candidates() if prov == "runpod"]
+        if rp_logs:
+            rp_logs.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True)
+            return rp_logs[0]
+        return None
+    if source == "runpod_vm":
+        p = LOGS_DIR / "runpod-vm.log"
+        return p if p.exists() else None
     if source == "g4_train":
         p = LOGS_DIR / "g4-train.log"
         return p if p.exists() else None
@@ -1368,16 +2292,28 @@ def _format_raw_tail(path: pathlib.Path, source: str, max_lines: int = 80) -> li
         return out[-max_lines:]
     else:
         raw = path.read_bytes()[-65536:].decode("utf-8", errors="replace").replace("\r", "\n")
-        lines = [l for l in raw.splitlines() if l.strip() and not any(x in l for x in ("Receiving objects:", "Resolving deltas:", "Counting objects:", "Compressing objects:"))]
+        raw_lines = [l.strip() for l in raw.splitlines() if l.strip() and not any(x in l for x in ("Receiving objects:", "Resolving deltas:", "Counting objects:", "Compressing objects:"))]
+        lines = []
+        for l in raw_lines:
+            bar_m = re.match(r"^(Fetching \d+ files:|Loading weights:|Loading checkpoint shards:)", l)
+            if bar_m and lines and lines[-1].startswith(bar_m.group(1)):
+                lines[-1] = l
+            else:
+                lines.append(l)
         for l in lines[-max_lines:]:
+            l = runpod_gpu.KEY_REDACT_RE.sub("[redacted]", l)
             kind = "log"
-            if "VERIFIED" in l or "PASS" in l or "OK 200" in l or "ADAPTER_READY" in l:
+            if ("VERIFIED" in l or "PASS" in l or "OK 200" in l or "ADAPTER_READY" in l
+                    or l.startswith("[SAVED]") or l.startswith("[colab]")
+                    or "SSH_READY" in l or "PROVISIONED " in l or "RUNPOD_READY" in l
+                    or "[downloaded]" in l or "[uploaded]" in l):
                 kind = "ok"
             elif "FAIL" in l or "ERR" in l or "RETRY" in l:
                 kind = "warn"
-            elif l.startswith("===") or "ep=" in l:
+            elif ("===" in l or "ep=" in l or l.startswith("SIMPO ") or l.startswith("DPO ")
+                  or l.startswith("Fetching ") or l.startswith("Loading weights:")
+                  or l.startswith("Loading checkpoint shards:")):
                 kind = "accent"
-            # The console decodes request events as JSON, including long error strings.
             out.append({"kind": kind, "text": l if l.startswith("REQ_") else l[:260]})
         return out
 
@@ -1431,8 +2367,18 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/state":
             force_colab = qs.get("force_colab", ["0"])[0] == "1"
-            with TRAIN_METRICS_LOCK:
-                tm = dict(TRAIN_METRICS)
+            if force_colab:
+                box: dict = {}
+                t_c = threading.Thread(target=lambda: box.__setitem__("colab", _refresh_colab_cache(force=True)))
+                t_r = threading.Thread(target=lambda: box.__setitem__("runpod", _refresh_runpod_cache(force=True)))
+                t_c.start(); t_r.start(); t_c.join(); t_r.join()
+                colab_st = box.get("colab") or _refresh_colab_cache(force=False)
+                runpod_st = box.get("runpod") or _refresh_runpod_cache(force=False)
+            else:
+                colab_st = _refresh_colab_cache(force=False)
+                runpod_st = _refresh_runpod_cache(force=False)
+            tm = dict(_read_train_state())
+            tm["lesson_filmstrip"] = _lesson_filmstrip(tm.get("current_lesson"), tm.get("dataset") or "")
             with PROCS_LOCK:
                 managed = {
                     k: {"running": v["proc"].poll() is None, "pid": v["proc"].pid, "started_at": v["started_at"],
@@ -1443,7 +2389,8 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
                 "ts": time.time(),
                 "missing": _missing_tools(),
                 "rig": _read_local_rig(),
-                "colab": _refresh_colab_cache(force=force_colab),
+                "colab": colab_st,
+                "runpod": runpod_st,
                 "compute": _compute_state(),
                 "harvest": _read_harvest_state(),
                 "collect": _read_collect_state(),
@@ -1457,6 +2404,9 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/logs":
             src = qs.get("source", ["collect_batch"])[0]
+            if src == "colabllm":
+                self._json(200, {"source": src, "path": "http://127.0.0.1:3020/control/status", "events": _colabllm_log_events(max_lines=90)})
+                return
             p = _resolve_log_source(src)
             events = _format_raw_tail(p, src, max_lines=90) if p else []
             self._json(200, {"source": src, "path": str(p) if p else None, "events": events})
@@ -1511,11 +2461,16 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
         except (ValueError, TypeError, OverflowError, RecursionError):
             return self._json(400, {"ok": False, "error": "Check action settings and required confirmation."})
         model = "inkling" if body.get("base_model") == "thinkingmachines/Inkling-2-Mini" else "qwen4"
+        is_runpod_train = path == "/api/train/start" and body.get("backend") == "runpod"
         needs = {"/api/harvest/start": "harvest", "/api/collect/start": "collect",
-                 "/api/export/run": "pack", "/api/colab/request": "gpu", "/api/train/start": model}
+                 "/api/export/run": "pack", "/api/colab/request": "gpu",
+                 "/api/runpod/request": "runpod",
+                 "/api/train/start": (model + "_trainer") if is_runpod_train else model}
         missing = _missing_tools()
-        required = missing.get(needs.get(path), [])
-        if path in ("/api/train/start", "/api/colab/model"):
+        required = list(missing.get(needs.get(path), []))
+        if is_runpod_train:
+            required += missing.get("runpod", [])
+        elif path in ("/api/train/start", "/api/colab/model"):
             required += missing.get("gpu", [])
         if path == "/api/train/start" and not SFT_JSONL_PATH.is_file():
             required += missing.get("pack", [])
@@ -1575,10 +2530,79 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             self._json(200, _stop_managed("collect"))
             return
 
-        if path in ("/api/colab/request", "/api/colab/model", "/api/train/start"):
+        if path in ("/api/colab/request", "/api/colab/model", "/api/train/start", "/api/runpod/request"):
             with COMPUTE_LOCK:
                 result = _start_compute(path, body)
             return self._json(200 if result["ok"] else 409, result)
+
+        if path == "/api/runpod/key":
+            if body.get("clear") is True:
+                removed = runpod_gpu.clear_api_key(STATE_DIR)
+                _refresh_runpod_cache(force=True)
+                self._json(200, {"ok": True, "configured": bool(runpod_gpu.resolve_api_key(STATE_DIR)[0]),
+                                 "message": "Saved RunPod key cleared." if removed else "No saved RunPod key file to remove."})
+                return
+            key = str(body.get("api_key") or "").strip()
+            code, resp = runpod_gpu.api_call(key, "GET", "/pods", timeout=20)
+            if code != 200 or not isinstance(resp, dict):
+                return self._json(401, {"ok": False, "error": f"RunPod rejected this API key (HTTP {code}). Check the token and permissions."})
+            runpod_gpu.save_api_key(key, STATE_DIR)
+            rp = _refresh_runpod_cache(force=True)
+            self._json(200, {"ok": True, "configured": True,
+                             "message": f"RunPod connected ({len(rp.get('pods') or [])} pod(s)). Key saved locally with 0600 permissions."})
+            return
+
+        if path == "/api/runpod/request/stop":
+            self._json(200, _stop_managed("runpod_vm"))
+            return
+
+        if path == "/api/runpod/watchdog":
+            with RUNPOD_CACHE_LOCK:
+                if "idle_timeout_min" in body:
+                    RUNPOD_CACHE["idle_timeout_min"] = max(1, min(240, int(body["idle_timeout_min"])))
+                if "watchdog_enabled" in body:
+                    RUNPOD_CACHE["watchdog_enabled"] = bool(body["watchdog_enabled"])
+                if RUNPOD_CACHE.get("idle_since"):
+                    RUNPOD_CACHE["idle_since"] = time.time()
+                res = {
+                    "ok": True,
+                    "idle_timeout_min": RUNPOD_CACHE["idle_timeout_min"],
+                    "watchdog_enabled": RUNPOD_CACHE["watchdog_enabled"],
+                    "message": f"RunPod idle auto-stop {'enabled (' + str(RUNPOD_CACHE['idle_timeout_min']) + ' min)' if RUNPOD_CACHE['watchdog_enabled'] else 'disabled'}",
+                }
+                saved = _read_state(IDLE_SETTINGS)
+                saved["runpod_idle_timeout_min"] = res["idle_timeout_min"]
+                saved["runpod_watchdog_enabled"] = res["watchdog_enabled"]
+                _save_state(IDLE_SETTINGS, saved)
+            self._json(200, res)
+            return
+
+        if path == "/api/runpod/terminate":
+            api_key, _ = runpod_gpu.resolve_api_key(STATE_DIR)
+            if not api_key:
+                return self._json(409, {"ok": False, "error": "RunPod API key not configured."})
+            pod_id = str(body.get("pod_id") or "").strip()
+            if pod_id:
+                ok, code, detail = runpod_gpu.terminate_pod(api_key, pod_id)
+                _refresh_runpod_cache(force=True)
+                if not ok:
+                    return self._json(502, {"ok": False, "error": f"Failed to terminate pod {pod_id} (HTTP {code})."})
+                self._json(200, {"ok": True, "message": f"Pod {pod_id} termination requested (HTTP {code}). Verify billing in RunPod."})
+                return
+            if body.get("all") is True:
+                rp = _refresh_runpod_cache(force=True)
+                ids = [p["id"] for p in (rp.get("pods") or []) if p.get("status") in ("RUNNING", "STARTING", "CREATED")]
+                failed_ids = []
+                for pid in ids:
+                    ok, _code, _detail = runpod_gpu.terminate_pod(api_key, pid)
+                    if not ok:
+                        failed_ids.append(pid)
+                _refresh_runpod_cache(force=True)
+                if failed_ids:
+                    return self._json(502, {"ok": False, "error": f"Could not terminate: {', '.join(failed_ids)}"})
+                self._json(200, {"ok": True, "message": f"Terminated {len(ids)} RunPod pod(s). Verify billing in RunPod."})
+                return
+            return self._json(400, {"ok": False, "error": "Specify pod_id or all: true."})
 
         if path == "/api/colab/model/stop":
             with COMPUTE_LOCK:
@@ -1608,7 +2632,10 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
                     "watchdog_enabled": COLAB_CACHE["watchdog_enabled"],
                     "message": f"Idle auto-stop {'enabled (' + str(COLAB_CACHE['idle_timeout_min']) + ' min)' if COLAB_CACHE['watchdog_enabled'] else 'disabled'}",
                 }
-                _save_state(IDLE_SETTINGS, {k: res[k] for k in ("idle_timeout_min", "watchdog_enabled")})
+                saved = _read_state(IDLE_SETTINGS)
+                saved["idle_timeout_min"] = res["idle_timeout_min"]
+                saved["watchdog_enabled"] = res["watchdog_enabled"]
+                _save_state(IDLE_SETTINGS, saved)
             self._json(200, res)
             return
 
@@ -1629,7 +2656,9 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/train/stop":
-            self._json(200, _stop_managed("g4_train"))
+            with PROCS_LOCK:
+                rp_running = bool(PROCS.get("runpod_train") and PROCS["runpod_train"]["proc"].poll() is None)
+            self._json(200, _stop_managed("runpod_train" if rp_running else "g4_train"))
             return
 
         self._json(404, {"error": "unknown endpoint"})
@@ -1643,9 +2672,11 @@ def main() -> None:
     for stage, tools in _missing_tools().items():
         print(f"Setup required for {stage}: {', '.join(tools)}. See README.", file=sys.stderr)
 
-    # Warm Colab cache & launch 10-min idle auto-stop watchdog in background
+    # Warm Colab & RunPod caches and launch idle auto-stop watchdogs in background
     threading.Thread(target=_refresh_colab_cache, kwargs={"force": True}, daemon=True).start()
     threading.Thread(target=_colab_idle_watchdog_loop, daemon=True).start()
+    threading.Thread(target=_refresh_runpod_cache, kwargs={"force": True}, daemon=True).start()
+    threading.Thread(target=_runpod_idle_watchdog_loop, daemon=True).start()
 
     srv = ThreadingHTTPServer((args.host, args.port), FoundryHandler)
     print(f"KILN Command Center listening on http://{args.host}:{args.port}/", flush=True)

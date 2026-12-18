@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#080706">
-<title>KILN — Google Colab GPU/TPU Console &amp; LoRA Training</title>
-<meta name="description" content="Local console for standalone Google Colab GPU/TPU provisioning, model serving, and optional 5-step LoRA training. Request hardware for any workload or follow a run live.">
-<meta property="og:title" content="KILN — Google Colab Compute Console &amp; LoRA Training">
-<meta property="og:description" content="Request Google Colab GPUs/TPUs for any workload, serve models via ColabLLM, or follow an optional LoRA training run. Interactive replay with no account or billing.">
+<title>KILN — GPU Compute Console (RunPod &amp; Google Colab) &amp; LoRA Training</title>
+<meta name="description" content="Local console for standalone GPU compute on RunPod Pods and Google Colab, model serving, and optional 5-step LoRA training. Provision hardware or follow a run live.">
+<meta property="og:title" content="KILN — GPU Compute Console &amp; LoRA Training">
+<meta property="og:description" content="Provision RunPod Pods or Google Colab GPUs/TPUs for any workload, serve models via ColabLLM, or follow an optional LoRA training run. Interactive replay with no account or billing.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://mattmartinez.github.io/kiln/">
 <meta property="og:image" content="https://mattmartinez.github.io/kiln/preview.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="KILN — Google Colab Compute Console &amp; LoRA Training">
-<meta name="twitter:description" content="Standalone Google Colab GPU/TPU console with waterfall retries, CU tracking, and optional LoRA training.">
+<meta name="twitter:title" content="KILN — GPU Compute Console &amp; LoRA Training">
+<meta name="twitter:description" content="Standalone RunPod &amp; Google Colab GPU compute console with live billing, idle shutdown, and optional LoRA training.">
 <meta name="twitter:image" content="https://mattmartinez.github.io/kiln/preview.png">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff6b1a' d='M2 4h7v24H2zM12 15 21 4h9L19 16l11 12h-9L12 17zM12 21l6 7h-6z'/%3E%3C/svg%3E">
 <style>
@@ -50,6 +50,8 @@ strong{color:var(--text)} small,.small{font-size:12px;color:var(--muted)}
   text-transform:uppercase;color:var(--quiet)
 }
 .eyebrow.accent{color:var(--ember)}
+.eyebrow.good{color:var(--green)}
+.eyebrow.warn{color:var(--warn)}
 :focus-visible{outline:2px solid #ffb57f;outline-offset:2px}
 .skip{position:fixed;inset:8px auto auto 8px;background:var(--card);padding:12px;transform:translateY(-160%);z-index:4}
 .skip:focus{transform:none}
@@ -137,10 +139,38 @@ body[data-stale] #mode{color:var(--warn)}
 #config,#train-form .train-intro p,#harvest-form p{max-width:85ch;font-size:13px}
 #last-run{border-top:1px solid var(--border);padding-top:16px}
 #last-run h2{margin-top:4px}
-#gpu-form{display:grid;grid-template-columns:1.2fr 1fr;align-items:start;gap:20px}
+#gpu-form,#runpod-form{display:grid;grid-template-columns:1.2fr 1fr;align-items:start;gap:20px}
 #gpu-form:has(#catalog[hidden]){grid-template-columns:1fr}
-#hardware{border:0;padding:0;margin:0}
-#hardware-toggle{display:none}
+#hardware,#rp-hardware{border:0;padding:0;margin:0}
+#hardware-toggle,#rp-hardware-toggle{display:none}
+.provider-tabs{display:inline-flex;border:1px solid var(--border);background:var(--surface);flex-wrap:wrap}
+.provider-tab{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:0;border-right:1px solid var(--border);background:none;color:var(--muted);font-size:12px;line-height:18px;white-space:nowrap}
+.provider-tab:last-child{border-right:0}
+.provider-tab strong{color:inherit;font-weight:600}
+.provider-tab small{font-size:11px;color:var(--quiet)}
+.provider-tab:hover{background:var(--lift);color:var(--text)}
+.provider-tab[aria-pressed=true]{background:var(--lift);color:var(--text);box-shadow:inset 0 -2px var(--ember)}
+.provider-tab[aria-pressed=true] small.good{color:var(--green)}
+.rp-pod{padding:12px 14px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--border)}
+.rp-pod+.rp-pod{border-top:1px solid var(--hair)}
+.rp-pod-actions{display:flex;flex-direction:column;gap:6px;padding-top:4px}
+.rp-pod-actions button{text-align:left;white-space:normal}
+.rp-ssh{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;background:var(--bg);border:1px solid var(--hair);padding:5px 8px;font-size:12px}
+.rp-ssh code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
+.rp-ssh button{padding:3px 8px;font-size:11px}
+.compact-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-top:1px solid var(--hair);font-size:12px}
+.compact-row:first-child{border-top:0}
+.compact-row .row{gap:6px}
+.compact-row button{padding:3px 8px;font-size:11px}
+.vm-latest{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:10px 14px;border-bottom:1px solid var(--hair);background:var(--surface);font-size:12px;align-items:baseline;box-shadow:inset 2px 0 var(--ember)}
+.vm-latest b{white-space:nowrap}
+.vm-log-fold{border:0;background:none}
+.vm-log-fold>summary{padding:8px 14px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-bottom:0}
+.vm-log-fold[open]>summary{border-bottom:1px solid var(--hair)}
+#rp-key-panel{border-top:1px solid var(--hair);background:var(--card)}
+.rp-key-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rp-key-row input{flex:1 1 220px;background:var(--surface)}
+.rp-grid-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .device{display:grid;grid-template-columns:minmax(0,1fr) 8ch 12ch;align-items:center;gap:12px;padding:0 20px;min-height:46px;border-top:1px solid var(--hair);font-size:14px}
 label.device{cursor:pointer;color:var(--text)}
 .device>span:first-child{display:flex;align-items:center;gap:12px}
@@ -149,58 +179,62 @@ label.device{cursor:pointer;color:var(--text)}
 label.device:hover{background:var(--lift)}
 .device:has(:checked){background:var(--orange-fill);box-shadow:inset 3px 0 var(--ember);color:var(--ember)}
 .device:focus-within{outline:2px solid var(--ember);outline-offset:-2px}
-#session-options{background:var(--card);gap:20px}
-#session-options select,#session-options input{background:var(--surface)}
-#session-options .primary{font-size:15px;min-height:48px}
+#session-options,#rp-session-options{background:var(--card);gap:20px}
+#session-options select,#session-options input,#rp-session-options select,#rp-session-options input{background:var(--surface)}
+#session-options .primary,#rp-session-options .primary{font-size:15px;min-height:48px}
 #intent{display:flex}
 #intent button{flex:1;min-height:44px}
 #intent button[aria-pressed=true]{background:var(--orange-fill);font-weight:bold}
 #intent button:disabled{border-color:var(--border)}
-#quote{border-block:1px solid var(--border);padding-block:16px}
-#quote strong{font-size:22px;line-height:28px;letter-spacing:-.04em}
+#quote,#rp-quote{border-block:1px solid var(--border);padding-block:16px}
+#quote strong,#rp-quote strong{font-size:22px;line-height:28px;letter-spacing:-.04em}
 #model-name{font-size:16px;white-space:normal}
-#model-info,#policy,#rate-note{font-size:13px}
+#model-info,#policy,#rate-note,#rp-policy,#rp-rate-note{font-size:13px}
 #g-ret{width:8ch;margin:0}
 #session-list .split{border-top:1px solid var(--hair)}
-#request-log .event:first-child{background:var(--orange-fill);color:var(--text);box-shadow:inset 2px 0 var(--ember)}
+#request-log .event:first-child,#rp-log .event:first-child,#run-log .event:first-child{background:var(--orange-fill);color:var(--text);box-shadow:inset 2px 0 var(--ember)}
+#run-log{max-height:clamp(300px,42dvh,500px)}
 .req-progress{height:3px;background:var(--border)}
 .req-progress>div{height:100%;background:var(--ember);transition:width .25s ease}
 .req-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));border-bottom:1px solid var(--border);background:var(--card)}
 .req-metrics>div{padding:10px 12px;border-right:1px solid var(--hair)}
 .req-metrics>div:last-child{border-right:0}
-.req-metrics strong{display:block;font-size:13px;margin-top:4px;font-weight:700}
-.req-metrics>div:first-child strong{color:var(--ember)}
+.req-metrics strong{display:block;font-size:13px;margin-top:4px;font-weight:700;color:var(--text)}
 .req-log-head{padding:6px 12px;border-bottom:1px solid var(--hair);background:var(--surface)}
-#idle-panel,#request-guide{border-top:1px solid var(--hair)}
+#idle-panel,#rp-idle-panel,#request-guide{border-top:1px solid var(--hair)}
 .idle-row{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
-#idle-form .fields{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
-#idle-form label:has(#wd-min){width:14ch}
-#idle-form p,#request-guide p{max-width:85ch}
+#idle-form .fields,#rp-idle-form .fields{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+#idle-form label:has(#wd-min),#rp-idle-form label:has(#rp-wd-min){width:14ch}
+#idle-form p,#rp-idle-form p,#request-guide p{max-width:85ch}
 @container(min-width:960px){
-  #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) clamp(320px,28cqi,400px);gap:12px;align-items:start}
-  #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])) #request-log{min-height:clamp(320px,calc(100dvh - 350px),680px);max-height:max(360px,calc(100dvh - 310px))}
-  #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])) #colab-controls>.split:first-child{align-items:flex-start}
-  #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])) #colab-controls>.split:first-child>div:first-child{display:block}
+  #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])),
+  #runpod-form[hidden]+.compute-live:has(#rp-activity:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,30cqi,440px);gap:12px;align-items:start}
+  #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])) #request-log,
+  #runpod-form[hidden]+.compute-live:has(#rp-activity:not([hidden])) #rp-log{min-height:clamp(260px,calc(100dvh - 400px),620px);max-height:max(320px,calc(100dvh - 340px))}
 }
-#gpu-action[aria-current]{color:var(--ember);border-color:var(--ember)}
+#gpu-action[aria-current]{color:var(--muted);border-color:var(--border)}
 @container(max-width:820px){
-  #gpu-form{grid-template-columns:1fr;gap:12px}
-  #session-options{gap:12px}
-  #hardware-toggle{display:flex;width:100%;justify-content:space-between;align-items:center;border:0;border-top:1px solid var(--border);min-height:48px}
-  #hardware-toggle[aria-expanded=false]+#hardware{display:none}
-  #hardware-toggle[aria-expanded=true] .accent::after{content:' −'}
-  #hardware-toggle[aria-expanded=false] .accent::after{content:' +'}
+  #gpu-form,#runpod-form{grid-template-columns:1fr;gap:12px}
+  #session-options,#rp-session-options{gap:12px}
+  #hardware-toggle,#rp-hardware-toggle{display:flex;width:100%;justify-content:space-between;align-items:center;border:0;border-top:1px solid var(--border);min-height:48px}
+  #hardware-toggle[aria-expanded=false]+#hardware,#rp-hardware-toggle[aria-expanded=false]+#rp-hardware{display:none}
+  #hardware-toggle[aria-expanded=true] .accent::after,#rp-hardware-toggle[aria-expanded=true] .accent::after{content:' −'}
+  #hardware-toggle[aria-expanded=false] .accent::after,#rp-hardware-toggle[aria-expanded=false] .accent::after{content:' +'}
+}
+@container(max-width:600px){
+  .provider-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .provider-tab{justify-content:center;flex-wrap:wrap}
 }
 @container(max-width:450px){
   .device{grid-template-columns:minmax(0,1fr) 8ch 11ch;padding-inline:8px;gap:6px;font-size:13px}
   .device:not(label){grid-template-columns:minmax(0,1fr) 9.45ch 13ch}
-  #quote strong{font-size:18px}
-  #hardware-toggle{white-space:normal;text-align:left;gap:8px}
+  #quote strong,#rp-quote strong{font-size:18px}
+  #hardware-toggle,#rp-hardware-toggle{white-space:normal;text-align:left;gap:8px}
   .device>span:first-child{gap:8px}
   .device:not(label){letter-spacing:0}
 }
 #gpu-action{min-width:120px}
-#colab-controls{font-size:13px}
+#colab-controls,#runpod-controls{font-size:13px}
 #resource-state,#job-state{display:block}
 .hero p{font-size:13px}
 .hero>.split{gap:16px}
@@ -225,6 +259,22 @@ details[open]>summary,.panel>.split:first-child{border-bottom:1px solid var(--bo
 .monitor aside{justify-content:space-between;border-left:1px solid var(--border)}
 .lesson{font-size:17px!important;font-weight:bold}
 #lesson-title{height:4.5em;overflow:auto}
+.filmstrip-head{border-bottom:1px solid var(--border)}
+.filmstrip-meta{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
+.filmstrip-meta .link{color:var(--text);font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.filmstrip-meta .link:hover{color:var(--ember)}
+.filmstrip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--surface)}
+.film-frame{padding:12px 14px;border-right:1px solid var(--border);display:grid;gap:8px;align-content:start;min-width:0}
+.film-frame:last-child{border-right:0}
+.strip-badge{display:inline-flex;align-items:center;padding:1px 6px;font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--border)}
+.strip-badge.fail{color:var(--red);border-color:color-mix(in srgb,var(--red) 45%,var(--border));background:color-mix(in srgb,var(--red) 10%,transparent)}
+.strip-badge.pass{color:var(--green);border-color:color-mix(in srgb,var(--green) 45%,var(--border));background:color-mix(in srgb,var(--green) 10%,transparent)}
+.strip-name{font-size:12px;color:var(--text);word-break:break-word}
+.strip-detail{font-size:12px;color:var(--muted);line-height:1.45;word-break:break-word}
+.strip-diff{margin:0;padding:8px 10px;background:var(--bg);border:1px solid var(--hair);font-size:11.5px;line-height:1.45;overflow-x:auto;white-space:pre}
+.strip-diff .del{display:block;color:var(--red)}
+.strip-diff .add{display:block;color:var(--green)}
+.strip-diff .ctx{display:block;color:var(--muted)}
 .readout{border-top:1px solid var(--hair);padding-top:12px;font-size:13px}
 #loss-svg{width:100%;display:block;height:clamp(176px,20cqi,248px);touch-action:pan-y}
 #loss-svg text{font:12px var(--mono);fill:var(--muted)}
@@ -245,6 +295,8 @@ tbody tr:hover,tbody tr:hover td:first-child{background:var(--lift)}
 .log{max-height:320px;overflow:auto;font-size:12px}
 .event{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px;padding:10px 16px;border-bottom:1px solid var(--hair);color:var(--muted);align-items:baseline}
 .log button{font-size:inherit}
+.log button.link,.vm-latest button.link{color:var(--text);text-decoration-color:var(--control)}
+.log button.link:hover,.log button.link:focus-visible,.vm-latest button.link:hover,.vm-latest button.link:focus-visible{color:var(--ember);text-decoration-color:var(--ember)}
 .event b{white-space:nowrap}
 .hero:has(~ #collect:not([hidden])) h1{text-transform:none;letter-spacing:0}
 .workers{grid-template-columns:repeat(auto-fit,minmax(min(100%,264px),1fr));gap:8px}
@@ -295,8 +347,8 @@ dialog{width:min(840px,94vw);max-height:90dvh;background:var(--surface);color:va
 dialog::backdrop{background:#000c}
 dialog>.split{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--border);z-index:1;flex-wrap:nowrap}
 #confirm{width:min(500px,94vw)}
-#sku-open{border-color:var(--ember);color:var(--ember)}
-#sku-open:hover{background:var(--orange-fill)}
+#sku-open{border-color:var(--control);color:var(--text)}
+#sku-open:hover{border-color:var(--ember);color:var(--ember)}
 #sku-catalog{width:min(1020px,96vw);height:min(800px,90dvh)}
 #sku-catalog[open]{display:flex;flex-direction:column}
 #sku-catalog>div:not(#sku-list){flex:none}
@@ -379,6 +431,9 @@ meter::-moz-meter-bar{background:var(--ember)}
   .pair .eyebrow{font-size:10px;letter-spacing:0}
   .monitor{grid-template-columns:1fr}
   .monitor aside{border-left:none;border-top:1px solid var(--border)}
+  .filmstrip{grid-template-columns:1fr}
+  .film-frame{border-right:0;border-bottom:1px solid var(--border)}
+  .film-frame:last-child{border-bottom:0}
   .metrics>div{padding:12px}
 }
 @container(max-width:660px){
@@ -496,7 +551,7 @@ label.device .num:last-child{grid-column:-2}
   .tools .icon,.tools .long,.tools .short{display:none}
   .tools .short{display:inline}
   .tools button,.tools a,button,.action,select,input{font-size:12px;padding:5px 10px;line-height:18px}
-  .tools button,.tools a,#gpu-action,#request{font-size:11px;text-transform:uppercase;letter-spacing:.07em}
+  .tools button,.tools a,#gpu-action,#request,#rp-request{font-size:11px;text-transform:uppercase;letter-spacing:.07em}
   .tools button,.tools a{border:1px solid var(--border)}
   .tools button:hover,.tools a:hover{border-color:var(--ember)}
   body[data-demo] .tools{order:initial;width:auto}
@@ -516,17 +571,17 @@ label.device .num:last-child{grid-column:-2}
   .rail button[aria-current] span,.console-nav #compute-nav[aria-current] span{color:var(--text);font-weight:bold}
   .console-nav #compute-nav[aria-current] b{color:var(--ember)}
   .rail button:hover,.console-nav #compute-nav:hover{background:var(--lift)}
-  .local-rig{margin-top:auto;border-top:1px solid var(--border);padding:12px;font-size:11px;color:var(--muted)}
+  .local-rig{margin-top:auto;border-top:1px solid var(--border);padding:12px 10px;font-size:10.5px;color:var(--muted)}
   .local-rig .eyebrow{margin-bottom:8px;display:block}
-  .local-rig p{margin:6px 0}
+  .local-rig p{margin:6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .console-foot{position:fixed;inset:auto 0 0;display:flex;align-items:center;gap:16px;border-top:1px solid var(--ember);background:var(--surface);height:30px;padding:0 12px;z-index:3;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
   .console-foot .foot-right{margin-left:auto;display:flex;align-items:center;gap:10px}
   .console-foot .foot-btn{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:3px 9px;border:1px solid color-mix(in srgb,var(--ember) 45%,var(--border));background:var(--bg);color:var(--text);text-decoration:none;font-size:10px;letter-spacing:.12em;line-height:1;white-space:nowrap}
   .console-foot .foot-btn:hover,.console-foot .foot-btn:focus-visible{border-color:var(--ember);background:var(--orange-fill);color:var(--ember)}
   .console-foot strong::before{content:'';display:inline-block;width:7px;height:7px;background:var(--ember);margin-right:6px}
   .telemetry{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-bottom:1px solid var(--control);background:var(--surface)}
-  .telemetry>div{padding:8px 12px;border-right:1px solid var(--border)}
-  .telemetry strong{display:block;font-size:12px;margin-top:2px;font-weight:normal}
+  .telemetry>div{padding:8px 12px;border-right:1px solid var(--border);min-width:0}
+  .telemetry strong{display:block;font-size:12px;margin-top:2px;font-weight:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .eyebrow,th{font-size:10px;letter-spacing:.12em}
   .hero{padding:14px 0 12px;border-bottom:1px solid var(--border);margin-bottom:12px}
   .hero #phase{display:none}
@@ -538,12 +593,13 @@ label.device .num:last-child{grid-column:-2}
   .stack{gap:12px}
   .metrics>div{padding:10px 12px}
   .metrics strong{font-size:21px}
-  #gpu-form{grid-template-columns:minmax(0,1fr) clamp(300px,23vw,382px);gap:12px;align-items:stretch}
-  #catalog{background:none;border:0}
-  #catalog>.split{padding:0 0 8px;border:0}
+  #gpu-form,#runpod-form{grid-template-columns:minmax(0,1fr) clamp(300px,23vw,382px);gap:12px;align-items:stretch}
+  #catalog,#rp-catalog{background:none;border:0}
+  #catalog>.split,#rp-catalog>.split{padding:0 0 8px;border:0}
   .device,.device:not(label){grid-template-columns:minmax(144px,1fr) 8ch 8ch minmax(40px,1.5fr) 12ch;gap:12px;font-size:12px;padding:0 12px;min-height:38px}
+  #rp-catalog .device,#rp-catalog .device:not(label){grid-template-columns:minmax(220px,1.8fr) 8ch 8ch minmax(40px,1fr) 12ch}
   .device:not(label){font-size:11px;min-height:28px;letter-spacing:.06em;background:none;border:0}
-  #devices{display:grid;gap:4px}
+  #devices,#rp-devices{display:grid;gap:4px}
   label.device{border:1px solid var(--hair);background:var(--surface)}
   label.device:has(:checked){border-color:var(--ember);background:var(--orange-fill);color:var(--text)}
   label.device:hover{border-color:var(--control);background:var(--lift)}
@@ -552,14 +608,14 @@ label.device .num:last-child{grid-column:-2}
   .meter{height:8px;background:var(--lift)}
   .meter i{display:block;height:100%;background:#847261}
   .device:has(:checked) .meter i{background:var(--ember)}
-  #session-options{background:var(--surface);padding:12px;gap:14px;border:0;border-left:1px solid var(--control)}
-  #session-options .primary{min-height:34px;font-size:12px;order:-1}
-  #session-options h2{color:var(--muted);font-size:10px;letter-spacing:.14em}
-  #session-options p,#session-options label{font-size:12px}
+  #session-options,#rp-session-options{background:var(--surface);padding:12px;gap:14px;border:0;border-left:1px solid var(--control)}
+  #session-options .primary,#rp-session-options .primary{min-height:34px;font-size:12px;order:-1}
+  #session-options h2,#rp-session-options h2{color:var(--muted);font-size:10px;letter-spacing:.14em}
+  #session-options p,#session-options label,#rp-session-options p,#rp-session-options label{font-size:12px}
   #intent button{min-height:34px}
-  #quote{padding:12px;border:1px solid var(--control);background:var(--orange-fill)}
-  #quote strong{font-size:17px}
-  #policy{border-left:2px solid var(--ember);padding-left:10px}
+  #quote,#rp-quote{padding:12px;border:1px solid var(--control);background:var(--orange-fill)}
+  #quote strong,#rp-quote strong{font-size:17px}
+  #policy,#rp-policy{border-left:2px solid var(--ember);padding-left:10px}
   #model-name{font-size:14px}
   #model-matrix{display:block;margin-top:16px;border:1px solid var(--border);padding:10px}
   #model-matrix .split{margin-bottom:8px}
@@ -570,8 +626,8 @@ label.device .num:last-child{grid-column:-2}
   #recipe-list small{display:block;font-size:11px}
   #recipe-list .num{font-size:11px}
   #recipe-list .good{background:var(--pass-fill);padding:2px 4px}
-  #colab-controls{font-size:12px}
-  #colab-controls .split>div:first-child{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+  #colab-controls,#runpod-controls{font-size:12px}
+  #colab-controls .split>div:first-child,#runpod-controls .split>div:first-child{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 }
 @media screen and (min-width:1050px) and (max-width:1199px){
   .tools .icon{display:block}
@@ -597,35 +653,35 @@ label.device .num:last-child{grid-column:-2}
 <header class="top"><div class="wrap split">
   <div class="row brand-wrap">
     <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 4h7v24H2zM12 15 21 4h9L19 16l11 12h-9L12 17zM12 21l6 7h-6z"/></svg>
-    <span class="brand">KILN</span><small id="version">v0.2.1</small>
+    <span class="brand">KILN</span><small id="version">v0.3.0</small>
     <div><span class="desktop" id="view-name">KILN</span><span class="eyebrow" id="mode">Local console</span><strong id="job-state" role="status"></strong></div>
   </div>
-  <div class="row tools"><select hidden id="replays" aria-label="Choose a replay"><option value="qwen4">Qwen4 · 95</option><option value="inkling">Inkling · 81</option><option value="waterfall">GPU request</option><option value="workers">Workers</option><option value="done">Completed</option></select>
+  <div class="row tools"><select hidden id="replays" aria-label="Choose a replay"><option value="runpod">RunPod · Live</option><option value="qwen4">Qwen4 · 95</option><option value="inkling">Inkling · 81</option><option value="waterfall">Colab request</option><option value="workers">Workers</option><option value="done">Completed</option></select>
     <button id="logs-open" aria-label="Raw logs" title="Raw logs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16"/><path d="m6 9 3 3-3 3m6 0h5"/></svg><span class="long">Raw logs</span><span class="short">Logs</span></button>
     <button id="guide-open" aria-label="How it works" title="How it works"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 2.5v.1"/></svg><span class="long">How it works</span><span class="short">Guide</span></button>
     <a class="action" hidden id="star" href="https://github.com/mattmartinez/kiln" target="_blank" rel="noopener" aria-label="Star KILN on GitHub">Star</a>
     <a class="action" hidden id="install" href="https://github.com/mattmartinez/kiln#quick-start" target="_blank" rel="noopener">Install</a>
   </div>
   <div class="resource">
-    <div><strong id="resource-state">Checking Colab…</strong><p id="resource-cost"></p></div>
+    <div><strong id="resource-state">Checking GPUs…</strong><p id="resource-cost"></p></div>
     <button id="gpu-action" class="primary" disabled>Request GPU</button>
   </div>
 </div></header>
 <main class="wrap">
   <aside class="console-nav" aria-label="Workspaces">
     <span class="command">Command</span>
-    <button class="desktop" id="compute-nav"><b>00</b><span>Colab compute</span></button>
+    <button class="desktop" id="compute-nav"><b>00</b><span>GPU compute</span></button>
     <span class="command">Training pipeline</span>
     <nav class="rail" id="steps" aria-label="Training pipeline"></nav>
     <div class="desktop local-rig"><span class="eyebrow">Local rig</span><div id="rig-readings"></div></div>
   </aside>
   <div id="telemetry" class="desktop telemetry">
+    <div><span class="eyebrow">RunPod</span><strong id="signal-runpod">Checking</strong></div>
     <div><span class="eyebrow">Colab</span><strong id="signal-colab">Checking</strong></div>
-    <div><span class="eyebrow">VMs</span><strong id="signal-vm">—</strong></div>
-    <div><span class="eyebrow">Billing rate</span><strong id="signal-rate">—</strong></div>
-    <div><span class="eyebrow">Balance</span><strong id="signal-balance">—</strong></div>
-    <div><span class="eyebrow">Idle limit</span><strong id="signal-idle">—</strong></div>
-    <div><span class="eyebrow">Colab serving</span><strong id="signal-model">—</strong></div>
+    <div><span class="eyebrow">Active GPU</span><strong id="signal-vm">—</strong></div>
+    <div><span class="eyebrow">Runway</span><strong id="signal-runway">—</strong></div>
+    <div><span class="eyebrow">Idle stop</span><strong id="signal-idle">—</strong></div>
+    <div><span class="eyebrow">Access / Serve</span><strong id="signal-model">—</strong></div>
   </div>
   <div class="workspace" id="workspace" tabindex="-1">
   <div class="notice" role="alert" hidden id="error"><span id="problem"></span><button id="retry">Retry now</button></div>
@@ -633,7 +689,11 @@ label.device .num:last-child{grid-column:-2}
   <header class="hero">
     <div class="split"><div><div id="phase" class="eyebrow accent">Connecting</div><h1 id="title">Reading pipeline state</h1><p id="status"></p></div>
       <div class="row">
-        <button hidden id="sku-open" aria-haspopup="dialog" aria-controls="sku-catalog">Model SKUs</button>
+        <div class="provider-tabs" id="provider-bar" role="group" aria-label="GPU compute provider" hidden>
+          <button type="button" class="provider-tab" id="prov-runpod" data-provider="runpod" aria-pressed="false"><strong>RunPod</strong><small id="prov-runpod-status">Checking…</small></button>
+          <button type="button" class="provider-tab" id="prov-colab" data-provider="colab" aria-pressed="true"><strong>Colab</strong><small id="prov-colab-status">Checking…</small></button>
+        </div>
+        <button hidden id="sku-open" aria-haspopup="dialog" aria-controls="sku-catalog">Colab model SKUs</button>
         <a hidden class="action primary" id="try-demo" href="https://mattmartinez.github.io/kiln/" target="_blank" rel="noopener">Try the replay</a>
         <button hidden id="new-job"></button>
         <button hidden id="follow">View active stage</button><button hidden id="pause">Pause replay</button><button hidden id="next" class="primary"></button><button hidden class="danger" id="stop"></button>
@@ -643,9 +703,92 @@ label.device .num:last-child{grid-column:-2}
     <div class="progress" hidden id="progress" role="progressbar" aria-label="Training steps"><div></div></div>
   </header>
   <section id="compute" class="stack" hidden>
+    <div id="runpod-pane" class="stack" hidden>
+      <form id="runpod-form">
+        <div class="panel" id="rp-catalog">
+          <div class="pad split"><h2>RunPod hardware <span class="muted">/ Compare</span></h2>
+            <select id="rp-cloud" aria-label="RunPod cloud tier">
+              <option value="SECURE">Secure Cloud (recommended)</option>
+              <option value="COMMUNITY">Community Cloud</option>
+            </select>
+          </div>
+          <button type="button" id="rp-hardware-toggle" aria-expanded="false" aria-controls="rp-hardware"><strong id="rp-device-summary"></strong><span class="accent">Compare</span></button>
+          <fieldset id="rp-hardware" aria-label="Choose RunPod GPU">
+            <div class="device eyebrow"><span>GPU</span><span class="num">VRAM</span><span class="num model-count">Min RAM</span><span class="desktop"></span><span class="num">~ $/hr</span></div>
+            <div id="rp-devices"></div>
+          </fieldset>
+        </div>
+        <div class="panel pad stack" id="rp-session-options">
+          <h2>Pod settings</h2>
+          <p id="rp-bare-info">PyTorch 2.12.1 + CUDA 12.8.1 (<code>runpod/pytorch:3.1.0-cu1281-torch2121-ubuntu2404</code>) · Direct SSH (22/tcp) · persistent <code>/workspace</code> · <code>restarts: NEVER</code>.</p>
+          <div class="rp-grid-fields">
+            <label for="rp-stop-hrs">Auto-stop failsafe (hours)<input id="rp-stop-hrs" type="number" value="4" min="0.5" max="24" step="0.5" required></label>
+            <label for="rp-ram">Min host RAM (GB)<input id="rp-ram" type="number" value="96" min="16" max="2048" required></label>
+            <label for="rp-vol">Workspace volume (GB)<input id="rp-vol" type="number" value="140" min="20" max="2000" required></label>
+            <label for="rp-disk">Container disk (GB)<input id="rp-disk" type="number" value="50" min="10" max="500" required></label>
+          </div>
+          <div class="stack tight" id="rp-quote" aria-live="polite"><div class="split"><strong id="rp-chosen"></strong><strong id="rp-price" class="accent"></strong></div><p id="rp-rate-note"></p></div>
+          <p id="rp-policy"></p>
+          <button class="primary" id="rp-request" disabled>Launch RunPod pod</button>
+        </div>
+      </form>
+      <div class="compute-live stack">
+        <div class="panel" id="rp-activity" hidden>
+          <div class="split pad"><h2 id="rp-activity-title">Pod workload</h2><div class="row tight"><span id="rp-activity-age" class="muted"></span><button type="button" id="rp-open-train" class="primary" hidden>Open 04 Train →</button></div></div>
+          <div class="req-progress" id="rp-progress" hidden role="progressbar" aria-label="RunPod progress" aria-valuemin="0"><div></div></div>
+          <div class="req-metrics" id="rp-summary" hidden>
+            <div><span class="eyebrow" id="rp-l1">Phase</span><strong id="rp-v1">—</strong></div>
+            <div><span class="eyebrow" id="rp-l2">Progress</span><strong id="rp-v2">—</strong></div>
+            <div><span class="eyebrow" id="rp-l3">Speed / ETA</span><strong id="rp-v3">—</strong></div>
+            <div><span class="eyebrow" id="rp-l4">Peak VRAM</span><strong id="rp-v4">—</strong></div>
+          </div>
+          <div id="rp-latest-wrap" hidden>
+            <div class="vm-latest" id="rp-latest-event"></div>
+          </div>
+          <details class="vm-log-fold" id="rp-log-fold" open>
+            <summary id="rp-log-summary">RunPod events · Newest first</summary>
+            <div id="rp-log" tabindex="0" class="log" aria-label="RunPod events, newest first"></div>
+          </details>
+        </div>
+        <div class="panel" id="runpod-controls">
+          <div id="rp-pod-list"></div>
+          <div class="compact-row" id="rp-acct-row">
+            <div><span class="eyebrow">RunPod</span> <strong id="rp-balance"></strong> <small id="rp-vms"></small></div>
+            <div class="row">
+              <button type="button" id="rp-new-toggle" hidden>Provision pod</button>
+              <button type="button" id="rp-refresh">Refresh</button>
+              <button type="button" id="rp-key-toggle">API key</button>
+              <button type="button" id="rp-terminate-all" class="danger" hidden>Terminate all</button>
+            </div>
+          </div>
+          <div id="rp-key-panel" class="pad stack tight" hidden>
+            <span class="eyebrow">RunPod REST API v2 token</span>
+            <form id="rp-key-form" class="stack tight">
+              <div class="rp-key-row">
+                <input id="rp-key-input" type="password" autocomplete="off" spellcheck="false" placeholder="rpa_..." aria-label="RunPod API key">
+                <button type="submit" class="primary" id="rp-key-save">Save key</button>
+                <button type="button" id="rp-key-clear" class="danger" hidden>Clear saved key</button>
+              </div>
+              <p class="small" id="rp-key-note">Stored locally outside the repo with 0600 permissions (or set <code>RUNPOD_API_KEY</code>). Verified via <code>GET /v2/pods</code> and never echoed back.</p>
+            </form>
+          </div>
+          <div id="rp-idle-panel">
+            <div class="compact-row">
+              <div><span class="eyebrow">Idle stop</span> <strong id="rp-watchdog"></strong></div>
+              <button type="button" id="rp-idle-edit" aria-expanded="false" aria-controls="rp-idle-form">Edit</button>
+            </div>
+            <form class="pad stack tight" id="rp-idle-form" hidden>
+              <div class="idle-row"><div class="fields"></div><button>Save idle limit</button></div>
+              <p class="small">Terminates idle <code>RUNNING</code> RunPod pods after zero GPU utilization (&lt;10%), no active training log, and no local SSH session for the idle limit. Server-side auto-stop failsafe remains active.</p>
+            </form>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div id="colab-pane" class="stack">
     <form id="gpu-form">
       <div class="panel" id="catalog">
-        <div class="pad split"><h2>Hardware <span class="muted">/ Compare</span></h2><select id="family" aria-label="Accelerator type"><option value="gpu">GPUs</option><option value="tpu">TPUs</option></select></div>
+        <div class="pad split"><h2>Colab hardware <span class="muted">/ Compare</span></h2><select id="family" aria-label="Accelerator type"><option value="gpu">GPUs</option><option value="tpu">TPUs</option></select></div>
         <button type="button" id="hardware-toggle" aria-expanded="false" aria-controls="hardware"><strong id="device-summary"></strong><span class="accent">Compare</span></button>
         <fieldset id="hardware" aria-label="Choose hardware">
           <div class="device eyebrow"><span>Device</span><span class="num">Memory</span><span class="num model-count">Models</span><span class="desktop"></span><span class="num">~ CU/hr</span></div>
@@ -675,23 +818,34 @@ label.device .num:last-child{grid-column:-2}
     </form>
     <div class="compute-live stack">
       <div class="panel" id="request-activity" hidden>
-        <div class="split pad"><h2 id="request-title">GPU request</h2><span id="request-age" class="muted"></span></div>
-        <div class="req-progress" id="request-progress" hidden role="progressbar" aria-label="Request rounds" aria-valuemin="0"><div></div></div>
+        <div class="split pad"><h2 id="request-title">Colab VM activity</h2><div class="row tight"><span id="request-age" class="muted"></span><button type="button" id="compute-open-train" class="primary" hidden>Open 04 Train →</button></div></div>
+        <div class="req-progress" id="request-progress" hidden role="progressbar" aria-label="Colab VM progress" aria-valuemin="0"><div></div></div>
         <div class="req-metrics" id="request-summary" hidden>
-          <div><span class="eyebrow">Current tier</span><strong id="req-tier">—</strong></div>
-          <div><span class="eyebrow">Round</span><strong id="req-attempt">—</strong></div>
-          <div><span class="eyebrow">Last response</span><strong id="req-last">Waiting…</strong></div>
-          <div><span class="eyebrow">Billing</span><strong id="req-billing">Not started</strong></div>
+          <div><span class="eyebrow" id="req-l1">Current tier</span><strong id="req-tier">—</strong></div>
+          <div><span class="eyebrow" id="req-l2">Round</span><strong id="req-attempt">—</strong></div>
+          <div><span class="eyebrow" id="req-l3">Last response</span><strong id="req-last">Waiting…</strong></div>
+          <div><span class="eyebrow" id="req-l4">Billing</span><strong id="req-billing">Not started</strong></div>
         </div>
-        <div class="split req-log-head"><span class="eyebrow">Attempt log</span><span class="small">Newest first</span></div>
-        <div id="request-log" tabindex="0" class="log" aria-label="Request events, newest first"></div>
+        <div id="req-latest-wrap" hidden>
+          <div class="vm-latest" id="req-latest-event"></div>
+        </div>
+        <details class="vm-log-fold" id="req-log-fold" open>
+          <summary id="req-log-label">Attempt log · Newest first</summary>
+          <div id="request-log" tabindex="0" class="log" aria-label="Colab VM events, newest first"></div>
+        </details>
       </div>
       <div class="panel" id="colab-controls">
-        <div class="split pad"><div><h2>Colab account</h2><p id="vms"></p><p id="balance"></p></div><div class="row"><button id="refresh">Refresh Colab</button><button id="terminate" class="danger">Terminate all VMs</button></div></div>
         <div id="session-list"></div>
-        <div id="idle-panel" class="pad stack tight">
-          <div class="split"><span class="eyebrow">Automatic idle shutdown</span><strong id="watchdog"></strong></div>
-          <form class="stack tight" id="idle-form">
+        <div class="compact-row">
+          <div><span class="eyebrow">Colab</span> <strong id="balance"></strong> <small id="vms"></small></div>
+          <div class="row"><button id="refresh">Refresh</button><button id="terminate" class="danger">Terminate all VMs</button></div>
+        </div>
+        <div id="idle-panel">
+          <div class="compact-row">
+            <div><span class="eyebrow">Idle stop</span> <strong id="watchdog"></strong></div>
+            <button type="button" id="colab-idle-edit" aria-expanded="false" aria-controls="idle-form">Edit</button>
+          </div>
+          <form class="pad stack tight" id="idle-form" hidden>
             <div class="idle-row"><div class="fields"></div><button>Save idle limit</button></div>
             <p class="small">Affects all Colab VMs on this account, even work outside KILN. Pauses during KILN training or model serving. ColabLLM has its own idle timer.</p>
           </form>
@@ -701,6 +855,7 @@ label.device .num:last-child{grid-column:-2}
           <p class="small">Colab checks capacity on each attempt. The first available tier wins and registers session <code>kiln-g4</code> on the runner. Billing begins only after assignment. Stopping retries cancels future attempts without releasing an already-assigned VM.</p>
         </div>
       </div>
+    </div>
     </div>
   </section>
   <section class="stack" id="harvest" hidden>
@@ -743,7 +898,7 @@ label.device .num:last-child{grid-column:-2}
   </section>
   <section id="train" class="stack" hidden>
     <form class="stack panel pad" id="train-form">
-      <div class="row"><button class="primary" type="submit">Start training</button></div>
+      <div class="row"><label for="t-target">Compute target<select id="t-target"></select></label><button class="primary" type="submit">Start training</button></div>
       <div><p id="config"></p><p class="warn" id="train-blocker"></p></div>
       <div id="train-settings" class="stack train-params">
         <div class="split train-intro">
@@ -773,7 +928,29 @@ label.device .num:last-child{grid-column:-2}
       </div>
       <details><summary>How to read epoch, loss and gradient</summary><div class="pad stack"><p><strong>Epoch &amp; Step:</strong> An epoch is one full pass through all packed lessons. Each <code>MICRO</code> row is one training chunk; after <code>gradient accumulation</code> chunks, the trainer makes one <code>STEP</code> update to the LoRA adapter.</p><p><strong>Loss:</strong> Prediction error on the training lessons — lower means the student is matching the teacher’s fixes more closely. Watch the downward trend across steps rather than a single low point. Only the held-out exam in Step 5 proves generalization on unseen bugs.</p><p><strong>Gradient norm &amp; Learning rate:</strong> Gradient norm measures how strongly the current batch wants to move weights; sustained spikes can mean the learning rate is too high. Learning rate warms up at the start and tapers down toward the end of the run.</p><p id="detail-metrics"></p></div></details>
     </div>
-    <div class="panel" id="activity"><div class="pad"><h2 id="activity-title">Run activity</h2></div><div id="run-log" tabindex="0" class="log" aria-label="Training events"></div></div>
+    <div class="panel" id="activity"><div class="split pad"><h2 id="activity-title">Live training log</h2><span class="small" id="activity-note">Newest first</span></div><div id="run-log" tabindex="0" class="log" aria-label="Training events, newest first"></div></div>
+    <div class="panel" id="lesson-strip" hidden>
+      <div class="split pad filmstrip-head">
+        <div class="filmstrip-meta"><span class="eyebrow" id="strip-label">Lesson filmstrip</span><button type="button" class="link" id="strip-lesson"></button><span class="small" id="strip-title"></span></div>
+        <span class="small">Failing test · Teacher patch · Passing test</span>
+      </div>
+      <div class="filmstrip">
+        <div class="film-frame">
+          <div class="split"><span class="eyebrow">1 · Failing test</span><span class="strip-badge fail">FAIL</span></div>
+          <code class="strip-name" id="strip-fail-test"></code>
+          <p class="strip-detail" id="strip-fail-detail"></p>
+        </div>
+        <div class="film-frame">
+          <div class="split"><span class="eyebrow">2 · Teacher patch</span><code class="small" id="strip-patch-file"></code></div>
+          <pre class="strip-diff" id="strip-patch-diff"></pre>
+        </div>
+        <div class="film-frame">
+          <div class="split"><span class="eyebrow">3 · Passing test</span><span class="strip-badge pass">PASS</span></div>
+          <code class="strip-name" id="strip-pass-test"></code>
+          <p class="strip-detail" id="strip-pass-detail"></p>
+        </div>
+      </div>
+    </div>
   </section>
   <section class="stack" id="exam" hidden>
     <div class="panel" id="comparison" hidden>
@@ -823,13 +1000,13 @@ label.device .num:last-child{grid-column:-2}
   <p class="empty" hidden id="sku-empty"></p>
 </dialog>
 <dialog id="guide" aria-labelledby="guide-title"><div class="pad split"><h2 id="guide-title">How KILN works</h2><button data-close>Close</button></div><div class="pad stack">
-  <p><strong>Colab compute (standalone).</strong> Use KILN purely to rent and manage Google Colab GPUs or TPUs for any workload — no LoRA setup or dataset required. <strong>GPU only</strong> grabs hardware (single tier or auto-waterfall retries) and registers session <code>kiln-g4</code> in the runner’s Colab CLI for shells, scripts, or notebooks. <strong>Run a model</strong> serves a compatible LLM through ColabLLM. Track CU balance, release individual VMs, and guard against forgotten sessions with automatic idle shutdown.</p>
-  <p><strong>Model SKUs.</strong> Browse all model and hardware combinations before choosing a GPU. Selecting a row fills in the session settings. Review the cost before confirming.</p>
-  <p><strong>Optional 5-step LoRA pipeline.</strong> If you also want LoRA distillation, turn verified bug fixes into a small model update (a LoRA adapter). Each stage keeps its own evidence. Inspect any stage without interrupting a job.</p>
+  <p><strong>GPU compute (RunPod &amp; Google Colab).</strong> Use KILN standalone to provision and manage GPUs for any workload — no LoRA setup or dataset required. <strong>RunPod Pods</strong> launch direct-SSH PyTorch 2.12.1 + CUDA 12.8.1 containers on Secure or Community Cloud with hourly dollar tracking, server-side <code>stopAt</code> failsafes, one-click termination, and idle auto-stop. <strong>Google Colab</strong> grabs GPUs or TPUs (single tier or waterfall retries), registers session <code>kiln-g4</code> in the Colab CLI, or serves compatible models through ColabLLM.</p>
+  <p><strong>Model SKUs.</strong> Browse all ColabLLM model and hardware combinations before choosing a Colab GPU. Selecting a row fills in the session settings. Review the cost before confirming.</p>
+  <p><strong>Optional 5-step LoRA pipeline.</strong> If you also want LoRA distillation, turn verified bug fixes into a small model update (a LoRA adapter) on either RunPod or Google Colab. Each stage keeps its own evidence. Inspect any stage without interrupting a job.</p>
   <p><strong>01 Find bugs.</strong> Harvest downloads merged GitHub PRs and dependencies, then builds and tests them on the runner’s CPU, RAM and disk — no GPU or teacher API needed. A regression test must fail before the fix and pass afterward, while existing tests stay green.</p>
-  <p><strong>02 Record.</strong> The teacher tries to fix each bug in an offline sandbox. KILN reads the model ID from assistant messages. “Requested” means the batch named a model but the worker hasn’t reported one. API calls can cost money even without a Colab VM.</p>
+  <p><strong>02 Record.</strong> The teacher tries to fix each bug in an offline sandbox. KILN reads the model ID from assistant messages. “Requested” means the batch named a model but the worker hasn’t reported one. API calls can cost money even without a GPU.</p>
   <p><strong>03 Pack.</strong> Group verified lessons into a dataset. Open a lesson to distinguish what the student learns from what it only reads.</p>
-  <p><strong>04 Train.</strong> Use Request GPU at the top of any stage and confirm the rate. Once assigned, choose a student (the base model receiving a small LoRA add-on) and start training. Defaults are pre-tuned; adjust passes, window size, update size, learning rate or automatic VM shutdown directly in the form. Compute units (CU) bill while a VM is allocated, even if training stops early.</p>
+  <p><strong>04 Train.</strong> Provision a RunPod pod or Colab GPU from 00 GPU compute, then pick your compute target and student model. Defaults are pre-tuned; adjust passes, window size, update size, learning rate, or automatic shutdown directly in the form. Both managed and external CLI runs stream live logs inline.</p>
   <p><strong>05 Compare.</strong> Use your local tools to patch a model and run the held-out tests. Compare against the unmodified model on the same tasks.</p>
   <h3>Local hardware</h3><p id="rig"></p>
 </div></dialog>
@@ -861,7 +1038,8 @@ const money = n => n == null ? '—' : '$'+n.toFixed(2);
 const duration = n => n == null ? '—' : `${Math.floor(n/60)}m ${Math.round(n%60)}s`;
 const esc = s => String(s ?? '').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const cleanId = id => id?.replace(/#w\d+$/,'');
-const shortId = id => cleanId(id)?.replace(/^train_[a-z]+_/,'').replace(/_(\d+)$/,' #$1');
+const baseTaskId = id => cleanId(id)?.replace(/__.*$/,'');
+const shortId = id => baseTaskId(id)?.replace(/^train_[a-z]+_/,'').replace(/_(\d+)$/,' #$1');
 function text(id, value) { if ($(id).textContent !== String(value)) $(id).textContent = value; }
 function show(id, yes) { $(id).hidden = !yes; }
 let toastTimer;
@@ -870,6 +1048,7 @@ let state, step, pending, awaitingGPU=false;
 const params = () => new URLSearchParams(location.hash.slice(1));
 function updateLink() {
   const hash = new URLSearchParams({step});
+  if (step==='compute' && computeProvider) hash.set('provider',computeProvider);
   if (demo && (step==='train' || step==='compute')) hash.set('model',demo.kind);
   if ($('trace').open) {
     const {lesson,run,model}=$('trace').dataset;
@@ -892,8 +1071,10 @@ function selectStep(id) {
 function replay(kind) {
   if (kind==='workers') { step='collect'; demo.workers(); }
   else {
-    demo.start(kind);
-    step=kind==='waterfall'?'compute':'train';
+    demo.start(kind, kind==='runpod'?48:0);
+    if (kind==='runpod') { computeProvider='runpod'; providerPicked=true; step='compute'; }
+    else if (kind==='waterfall') { computeProvider='colab'; providerPicked=true; step='compute'; }
+    else step='train';
     setModel(modelKey(state.train.base_model));
   }
   $('replays').value=kind;
@@ -906,10 +1087,13 @@ function route() {
   if (id==='curate') id='pack';
   if (stages.includes(id) || id==='compute') step=id;
   else if (p.has('trace')) step='pack';
+  const prov=p.get('provider');
+  if (prov==='runpod' || prov==='colab') { computeProvider=prov; providerPicked=true; }
   if (demo) {
     const kind=p.get('model');
-    if (['inkling','qwen4','done','waterfall'].includes(kind) && kind!==demo.kind) demo.start(kind);
+    if (['runpod','inkling','qwen4','done','waterfall'].includes(kind) && kind!==demo.kind) demo.start(kind, kind==='runpod'?48:0);
     if(kind==='waterfall' && id==='train')step='compute';
+    if(kind==='runpod' && !prov){computeProvider='runpod';providerPicked=true;}
     $('replays').value=step==='collect'?'workers':demo.kind;
     if (step==='collect' && !state.collect.active_workers.length) demo.workers();
   }
@@ -947,7 +1131,8 @@ $('history-toggle').onclick=()=>{
 };
 $('gpu-action').onclick=()=>{
   if(step!=='compute')return selectStep('compute');
-  if(!$('gpu-form').hidden && !$('request').disabled && !attached)return $('gpu-form').requestSubmit();
+  if(computeProvider==='runpod' && !$('runpod-form').hidden && !$('rp-request').disabled)return $('runpod-form').requestSubmit();
+  if(computeProvider==='colab' && !$('gpu-form').hidden && !$('request').disabled && !attached)return $('gpu-form').requestSubmit();
   $('workspace').focus();window.scrollTo(0,0);
 };
 for (const d of document.querySelectorAll('dialog')) {
@@ -1020,14 +1205,15 @@ fields('collect',[['c-model','Teacher',[['kimi-k3.1-pro','Kimi K3.1 Pro'],['deep
 $('c-run').pattern='[A-Za-z0-9][A-Za-z0-9_.\\-]{0,127}';
 $('c-run').title='Start with a letter or number. Use letters, numbers, dots, hyphens and underscores.';
 fields('idle',[['wd-en','Stop idle VMs',1,'checkbox'],['wd-min','Idle minutes',10,'number',240]]);
-fields('train',[['t-base','Student model',Object.entries(models).map(([k,v])=>[k,v.name])],['t-ep','Epochs (full passes)',2,'number',100],['t-ga','Gradient accumulation',4,'number',1024],['t-seq','Training window (tokens)',16384,'number',131072],['t-lr','Learning rate','5e-5','text'],['t-autostop','Stop VM when finished',0,'checkbox']]);
+fields('rp-idle',[['rp-wd-en','Stop idle pods',1,'checkbox'],['rp-wd-min','Idle minutes',10,'number',240]]);
+fields('train',[['t-base','Student model',Object.entries(models).map(([k,v])=>[k,v.name])],['t-ep','Epochs (full passes)',2,'number',100],['t-ga','Gradient accumulation',4,'number',1024],['t-seq','Training window (tokens)',16384,'number',131072],['t-lr','Learning rate','5e-5','text'],['t-autostop','Stop VM / terminate pod when finished',0,'checkbox']]);
 $('train-form').querySelector('.row').prepend($('t-base').parentElement);
 describeFields({
   't-ep':'How many full passes training makes through all packed lessons. 1–2 passes is typical; more passes take longer and can make the model memorize training bugs instead of generalizing.',
   't-ga':'How many training chunks to average before making one weight update (one step). Gives the steadier updates of a larger batch without using extra GPU memory.',
   't-seq':'Max tokens processed at once during training — not the model’s chat limit. Training uses far more GPU memory per token than chat, so smaller windows prevent out-of-memory crashes. Longer lessons are split into overlapping chunks, not dropped. Use 8,192 for Qwen4 on 80 GB GPUs.',
   't-lr':'How big each weight nudge is. Scientific notation (like 5e-5 = 0.00005) keeps tiny decimals short — LoRA needs small steps so the model doesn’t forget existing skills. Typical range: 2e-5 (0.00002) to 1e-4 (0.0001). Too high spikes loss; too low barely learns.',
-  't-autostop':'Off by default so you can chain another student (for example Qwen4 then Inkling) on the same VM while the idle shutdown limit guards against forgotten VMs. Check to download the finished adapter and immediately release the Colab VM when this run completes. Stopping early or a failed run does not auto-stop.'
+  't-autostop':'Off by default so you can chain another student (for example Qwen4 then Inkling) on the same GPU while the idle shutdown limit guards against forgotten VMs or pods. Check to download the finished adapter and immediately stop/terminate the GPU when this run completes. Stopping early or a failed run does not auto-stop.'
 });
 const lrPlain=document.createElement('strong');
 $('t-lr-hint').prepend(lrPlain,' ');
@@ -1068,6 +1254,60 @@ function confirmAction(title,effect,cost,path,body={},danger=false) {
   text('proceed',title);$('proceed').className=danger?'danger':'primary';
   pending={path,body};$('confirm').showModal();
 }
+const usdRate = n => n != null && n > 0 ? `$${Number(n).toFixed(2)}/hr` : 'Rate unavailable';
+function trainableTargets() {
+  const out = [];
+  const rp = state?.runpod;
+  for (const p of (rp?.pods || [])) {
+    if (p.status === 'RUNNING') {
+      out.push({
+        key: 'runpod:' + p.id, backend: 'runpod', pod_id: p.id,
+        label: `RunPod · ${p.gpu_short || p.gpu_id || 'GPU'} (${p.id} · ${usdRate(p.cost_per_hour)})`,
+        desc: `RunPod ${p.cloud || ''} ${p.datacenter ? '(' + p.datacenter + ') ' : ''}pod ${p.id}`,
+        rate: usdRate(p.cost_per_hour),
+      });
+    }
+  }
+  const g = state?.colab, q = state?.compute;
+  if (demo) {
+    out.push({
+      key: 'colab:demo', backend: 'colab', endpoint: g?.sessions?.[0]?.endpoint,
+      label: `Colab · ${g?.assignments?.[0] || 'G4'} (${liveRate()})`,
+      desc: g?.assignments?.[0] || 'Colab G4', rate: liveRate(),
+    });
+  } else if (g?.sessions?.length && q?.devices) {
+    for (const s of g.sessions) {
+      if (q.devices.some(x => x.train && x.id === s.device)) {
+        out.push({
+          key: 'colab:' + s.endpoint, backend: 'colab', endpoint: s.endpoint,
+          label: `Colab · ${deviceName(s.device)} (${s.endpoint} · ${liveRate()})`,
+          desc: `Colab ${deviceName(s.device)} (${s.endpoint})`, rate: liveRate(),
+        });
+      }
+    }
+  }
+  return out;
+}
+function selectedTarget() {
+  const targets = trainableTargets();
+  const sel = $('t-target');
+  return targets.find(t => t.key === sel.value) || targets[0] || null;
+}
+function syncTrainTargets() {
+  const targets = trainableTargets(), sel = $('t-target'), prev = sel.value;
+  const sig = targets.map(t => t.key + ':' + t.label).join('|');
+  if (sel.dataset.sig !== sig) {
+    sel.dataset.sig = sig;
+    if (targets.length) {
+      sel.replaceChildren(...targets.map(t => new Option(t.label, t.key)));
+      if (targets.some(t => t.key === prev)) sel.value = prev;
+    } else {
+      sel.replaceChildren(new Option('No trainable GPU connected', ''));
+    }
+    sel.disabled = !targets.length;
+  }
+}
+$('t-target').onchange = () => render();
 function request(key) {
   const value=id=>$(id).value;
   const n=id=>Number(value(id));
@@ -1075,10 +1315,16 @@ function request(key) {
     case 'harvest':return confirmAction('Start harvest',`Target ${n('h-per')} verified bugs per repository, including saved bugs. Search PRs merged since ${value('h-since')} with a ${n('h-lines')}-line source threshold. Run repository tests locally with ${n('h-wrk')} parallel workers.`, 'Runner CPU, RAM, disk and network · No GPU or teacher API charges','harvest/start',{per_repo:n('h-per'),min_lines:n('h-lines'),workers:n('h-wrk'),since:value('h-since')});
     case 'collect':return confirmAction('Start batch',`Run ${n('c-wrk')} offline workers with ${value('c-model')} on unattempted bugs.`, `API spending cap: ${money(n('c-usd'))}`,'collect/start',{model:value('c-model'),workers:n('c-wrk'),run:value('c-run'),max_total_usd:n('c-usd'),confirm_billing:true});
     case 'pack':return confirmAction('Pack dataset',`Rebuild the training file from ${state.collect.passed_runs} verified solutions. Running workers will continue.`, 'Local disk and CPU · $0','export/run');
-    case 'idle':return confirmAction('Save idle limit',$('wd-en').checked?`Terminate all account VMs after ${n('wd-min')} idle minutes.`:'Disable automatic shutdown for idle VMs.', 'An allocated VM continues billing until released.','colab/watchdog',{idle_timeout_min:n('wd-min'),watchdog_enabled:$('wd-en').checked},!$('wd-en').checked);
+    case 'idle':return confirmAction('Save idle limit',$('wd-en').checked?`Terminate all account Colab VMs after ${n('wd-min')} idle minutes.`:'Disable automatic shutdown for idle Colab VMs.', 'An allocated VM continues billing until released.','colab/watchdog',{idle_timeout_min:n('wd-min'),watchdog_enabled:$('wd-en').checked},!$('wd-en').checked);
+    case 'rp-idle':return confirmAction('Save RunPod idle limit',$('rp-wd-en').checked?`Terminate idle RUNNING RunPod pods after ${n('rp-wd-min')} minutes of zero GPU/training/SSH activity.`:'Disable automatic shutdown for idle RunPod pods.', 'An active RunPod pod continues billing per hour until terminated (or stopAt failsafe triggers).','runpod/watchdog',{idle_timeout_min:n('rp-wd-min'),watchdog_enabled:$('rp-wd-en').checked},!$('rp-wd-en').checked);
     case 'train': {
       const m=models[value('t-base')], stop=$('t-autostop').checked, lrText=formatRate(value('t-lr'))||value('t-lr');
-      return confirmAction('Start training',`Train a LoRA adapter for ${m.name} on ${state.curate.exported_count} packed lessons (${n('t-ep')} pass${n('t-ep')===1?'':'es'}, ${num(n('t-seq'))}-token windows, update every ${n('t-ga')} chunks, learning rate ${lrText}). Downloads the adapter, then ${stop?'releases the Colab VM to stop billing':'leaves the Colab VM running and billing'}.`, `${state.colab.assignments[0]} · ${liveRate()}. G4 estimate at defaults: ~${m.time}.`, 'train/start',{endpoint:state.colab.sessions?.[0]?.endpoint,base_model:m.base,epochs:n('t-ep'),grad_accum:n('t-ga'),max_seq_len:n('t-seq'),lr:value('t-lr'),auto_stop:stop,confirm_billing:true});
+      const tgt=selectedTarget();
+      if(!tgt)return;
+      const isRp=tgt.backend==='runpod';
+      const body={backend:tgt.backend,base_model:m.base,epochs:n('t-ep'),grad_accum:n('t-ga'),max_seq_len:n('t-seq'),lr:value('t-lr'),auto_stop:stop,confirm_billing:true};
+      if(isRp)body.pod_id=tgt.pod_id; else body.endpoint=tgt.endpoint;
+      return confirmAction('Start training',`Train a LoRA adapter for ${m.name} on ${state.curate.exported_count} packed lessons (${n('t-ep')} pass${n('t-ep')===1?'':'es'}, ${num(n('t-seq'))}-token windows, update every ${n('t-ga')} chunks, learning rate ${lrText}) on ${tgt.desc}. Downloads the adapter, then ${stop?(isRp?'terminates the RunPod pod to stop billing':'releases the Colab VM to stop billing'):(isRp?'leaves the RunPod pod running and billing':'leaves the Colab VM running and billing')}.`, `${tgt.desc} · ${tgt.rate}. Estimate at defaults: ~${m.time}.`, 'train/start',body);
     }
   }
 }
@@ -1105,9 +1351,10 @@ $('proceed').onclick=async()=>{
       message=result.message || 'Action accepted';
     }
     if(demo){$('replays').value=demo.kind;updateLink();}
-    if(path==='colab/request' || path==='colab/model'){
+    if(path==='colab/request' || path==='colab/model' || path==='runpod/request'){
       $('confirm').close();
       awaitingGPU=!demo;
+      if(path==='runpod/request'){computeProvider='runpod';providerPicked=true;rpShowForm=false;}
       selectStep('compute');
       toast(message);
       refresh(true);
@@ -1122,47 +1369,64 @@ $('proceed').onclick=async()=>{
   }
 };
 
-const logNames={g4_train:'Training',colab_vm:'GPU request',collect_batch:'Teacher batch',collect_proxy:'API retries',harvest:'Harvest'};
+const logNames={train:'Active training',runpod_train:'RunPod training',runpod_vm:'RunPod request',g4_train:'Colab training',colab_vm:'Colab request',colabllm:'ColabLLM',collect_batch:'Teacher batch',collect_proxy:'API retries',harvest:'Harvest'};
 function openRaw(source) {
   const list={...logNames};
   for(const w of state.collect.active_workers) list['worker:'+workerKey(w)]=`${shortId(w.task)} · ${teacherName(w)}`;
   $('log-source').replaceChildren(...Object.entries(list).map(([k,v])=>new Option(v,k)));
-  $('log-source').value=source;
-  $('raw').showModal();loadLogs('raw-log',source);
+  $('log-source').value=list[source]?source:'train';
+  $('raw').showModal();loadLogs('raw-log',$('log-source').value);
 }
-$('logs-open').onclick=()=>{if(state)openRaw(step==='harvest'?'harvest':step==='collect'?'collect_batch':step==='compute'?'colab_vm':'g4_train');};
+$('logs-open').onclick=()=>{if(state)openRaw(step==='harvest'?'harvest':step==='collect'?'collect_batch':step==='compute'?(computeProvider==='runpod'?(state.managed.runpod_vm?.running?'runpod_vm':'runpod_train'):'colab_vm'):(state.train?.log_source||'train'));};
 $('log-source').onchange=e=>loadLogs('raw-log',e.target.value);
 function logRow(line,raw) {
   const row=document.createElement('div');row.className='event';row.line=line;
-  let tag='EVENT', message=esc(line), cls='muted';
-  const micro=line.match(/^MICRO .*?micro=(\S+) step=(\S+) lesson=(\S+) lang=(\S+) tokens=(\d+) tok_s=(\d+).*loss=([\d.]+)/);
-  const point=line.match(/ep=(\S+)\s+step=\s*(\S+)\s+loss=([\d.]+)\s+gnorm=([\d.]+)/);
+  const clean=line.replace(/^\[\d{2}:\d{2}:\d{2}\]\s*/,'');
+  let tag='EVENT', message=esc(clean), cls='muted';
+  const micro=clean.match(/^MICRO .*?micro=(\S+) step=(\S+) lesson=(\S+) lang=(\S+) tokens=(\d+) tok_s=(\d+).*loss=([\d.]+)/);
+  const point=clean.match(/ep=(\S+)\s+step=\s*(\S+)\s+loss=([\d.]+)\s+gnorm=([\d.]+)/);
+  const pref=clean.match(/^(SIMPO|DPO)\s+step=\s*(\S+)\s+loss=([\d.]+)\s+margin=([+-]?[\d.]+)\s+pref_acc=([\d.]+)%\s+gnorm=([\d.]+)\s+vram_peak=([\d.]+)GB/);
+  const stage=clean.match(/^===\s*(.+?)\s*===$/);
+  const fetchBar=clean.match(/^Fetching\s+\d+\s+files:\s*(\d+)%\|[^|]*\|\s*(\d+\/\d+)(?:\s*\[([^\]]+)\])?/);
+  const loadBar=clean.match(/^Loading\s+(?:weights|checkpoint shards):\s*(\d+)%\|[^|]*\|\s*(\d+\/\d+)(?:\s*\[([^\]]+)\])?/);
   if (micro) {
-    tag='MICRO '+micro[1];cls='accent';
+    tag='MICRO '+micro[1];cls='muted';
     message=traceButton(micro[3])+` · ${esc(micro[4])} · ${num(+micro[5])} tokens · ${num(+micro[6])} tok/s · loss ${micro[7]}`;
   } else if (point) {tag='STEP '+point[2];cls='good';message=`Epoch ${esc(point[1])} · loss ${point[3]} · gradient ${point[4]}`;}
-  else if (/^REQ_(ATTEMPT|WAIT|OK) /.test(line)) {
+  else if (pref) {tag=`${pref[1]} ${pref[2]}`;cls='good';message=`loss ${pref[3]} · margin ${pref[4]} · pref ${pref[5]}% · gradient ${pref[6]} · ${pref[7]} GB`;}
+  else if (fetchBar) {tag=`FETCH ${fetchBar[1]}%`;cls='warn';message=`Downloading model files · ${esc(fetchBar[2])}${fetchBar[3]?' · '+esc(fetchBar[3]):''}`;}
+  else if (loadBar) {tag=`LOAD ${loadBar[1]}%`;cls='warn';message=`Loading weights · ${esc(loadBar[2])}${loadBar[3]?' · '+esc(loadBar[3]):''}`;}
+  else if (stage) {tag='STAGE';cls='muted';message=esc(stage[1]);}
+  else if (clean.startsWith('[SAVED]')) {tag='SAVED';cls='good';message=esc(clean.replace(/^\[SAVED\]\s*/,''));}
+  else if (clean.startsWith('[uploaded]')) {tag='UPLOAD';cls='good';message=esc(clean.replace(/^\[uploaded\]\s*/,''));}
+  else if (clean.startsWith('[downloaded]')) {tag='DOWNLOAD';cls='good';message=esc(clean.replace(/^\[downloaded\]\s*/,''));}
+  else if (clean.startsWith('[colab]')) {tag='COLAB';cls='good';message=esc(clean.replace(/^\[colab\]\s*/,''));}
+  else if (clean.startsWith('PROVISIONED ') || clean.startsWith('RUNPOD_READY ')) {tag='RUNPOD';cls='good';message=esc(clean);}
+  else if (clean==='SSH_READY!' || clean.startsWith('Direct SSH endpoint:')) {tag='SSH';cls='good';message=esc(clean);}
+  else if (clean.startsWith('ADAPTER_READY ')) {tag='ADAPTER';cls='good';message=esc(clean.slice(14));}
+  else if (/^REQ_(ATTEMPT|WAIT|OK) /.test(clean)) {
     try {
       // A partial log line can still contain a complete attempt and retry delay.
-      const payload=line.slice(line.indexOf(' ')+1);
+      const payload=clean.slice(clean.indexOf(' ')+1);
       const info=JSON.parse(payload.endsWith('}')?payload:payload.replace(/,\s*"error":.*/, '}'));
       const round=info.max_attempts?`${info.attempt}/${info.max_attempts}`:info.attempt;
-      const isWait=line.startsWith('REQ_WAIT'), isOk=line.startsWith('REQ_OK');
+      const isWait=clean.startsWith('REQ_WAIT'), isOk=clean.startsWith('REQ_OK');
+      const isRp=info.provider==='runpod';
       tag=isWait?(round?`RETRY ${round}`:'RETRY'):isOk?'ALLOCATED':(round?`TRY ${round}`:'TRY');
       cls=isOk?'good':'warn';
-      const reason=/503|service unavailable/i.test(line)?'Colab 503 (no capacity)':/429|rate limit|quota/i.test(line)?'Rate limited (429)':/no free capacity/i.test(line)?'No free capacity':isWait?'Colab request failed':'';
+      const reason=isRp?(info.error|| (info.status?`RunPod HTTP ${info.status}`:isWait?'Unavailable':'')):/503|service unavailable/i.test(clean)?'Colab 503 (no capacity)':/429|rate limit|quota/i.test(clean)?'Rate limited (429)':/no free capacity/i.test(clean)?'No free capacity':isWait?'Colab request failed':'';
       const tierName=info.accelerator?(info.shape==='hm'?`${info.accelerator} High-RAM`:info.accelerator):'';
-      message=esc([tierName,reason,info.delay_s && `Retry after ${info.delay_s}s`,info.endpoint].filter(Boolean).join(' · '));
+      message=esc([tierName,info.cloud,reason,info.delay_s && `Retry after ${info.delay_s}s`,info.cost!=null && `$${Number(info.cost).toFixed(2)}/hr`,info.datacenter,info.endpoint].filter(Boolean).join(' · '));
       if(info.attempt)row.attempt=`${tierName||info.accelerator} · Round ${info.attempt}${info.max_attempts?' of '+info.max_attempts:''}`;
       row.req={
         tier:tierName + (info.target_total>1 && info.target_idx!=null ? ` · ${info.target_idx+1}/${info.target_total}` : ''),
         attempt:info.attempt||0, max:info.max_attempts||0,
         round:info.max_attempts?`${info.attempt} / ${info.max_attempts}`:(info.attempt?String(info.attempt):''),
-        last:isOk?'Assigned':isWait?[reason.replace(' (no capacity)',''),info.delay_s&&`retry ${info.delay_s}s`].filter(Boolean).join(' · '):'Checking capacity…'
+        last:isOk?(info.cost!=null?`Assigned · $${Number(info.cost).toFixed(2)}/hr`:'Assigned'):isWait?[reason.replace(' (no capacity)',''),info.delay_s&&`retry ${info.delay_s}s`].filter(Boolean).join(' · '):'Checking capacity…'
       };
     } catch {tag='GPU';message='Incomplete request event. See raw logs.';}
-  } else if (/^\[(restore|kiln)\]/.test(line)) { tag='SESSION';cls='good'; }
-  else if (/error|fail|traceback|stopped|cancelled/i.test(line)) {tag='CHECK';cls='danger';}
+  } else if (/^\[(restore|kiln|v3_runpod)\]/.test(clean)) { tag='SESSION';cls='good'; }
+  else if (/error|fail|traceback|stopped|cancelled/i.test(clean)) {tag='CHECK';cls='danger';}
   row.innerHTML=`<b class="${cls}">${esc(tag)}</b><span>${raw?esc(line):message}</span>`;
   return row;
 }
@@ -1170,11 +1434,11 @@ async function loadLogs(id,source) {
   const box=$(id), raw=id==='raw-log';
   const token=box.token=(box.token||0)+1;
   try {
-    const lines=demo ? demo.logs[source]||[] : (await (await fetch('/api/logs?source='+encodeURIComponent(source))).json()).events.map(e=>e.text.trim());
+    const lines=demo ? demo.logs[source]||demo.logs.g4_train||[] : (await (await fetch('/api/logs?source='+encodeURIComponent(source))).json()).events.map(e=>e.text.trim());
     if (box.token!==token) return;
     const tail=lines.slice(-90);
-    if (!tail.length) tail.push(source==='colab_vm' && state.managed.colab_vm?.running?'Requesting GPU…':'No recorded events yet.');
-    const newestFirst=!raw && id==='request-log';
+    if (!tail.length) tail.push(source==='colab_vm' && state.managed.colab_vm?.running?'Requesting GPU…':source==='runpod_vm' && state.managed.runpod_vm?.running?'Provisioning RunPod pod…':'No recorded events yet.');
+    const newestFirst=!raw && (id==='request-log' || id==='rp-log' || id==='run-log');
     if (box.source!==source) {box.replaceChildren();box.source=source;}
     // Do not rotate a target out from under a keyboard or pointer user.
     if (!raw && box.querySelector('button:is(:focus,:hover)')) return;
@@ -1214,7 +1478,7 @@ async function loadLogs(id,source) {
       for (;i<tail.length;i++) box.append(logRow(tail[i],raw));
       if (follow) box.scrollTop=box.scrollHeight;
     }
-    if(!raw && source==='colab_vm') {
+    if(!raw && id==='request-log' && source==='colab_vm' && computeLogMode==='request') {
       const rows=Array.from(box.children), scan=newestFirst?rows:rows.slice().reverse();
       const latest=scan.find(row=>row.req);
       if(state.managed.colab_vm?.running) text('request-title',scan.find(row=>row.attempt)?.attempt || 'GPU request log');
@@ -1223,6 +1487,27 @@ async function loadLogs(id,source) {
       text('req-last',latest?.req.last || 'Waiting for Colab…');
       const bar=$('request-progress'), hasProg=!!(latest?.req.attempt && latest?.req.max);
       show('request-progress',hasProg && (state.managed.colab_vm?.running || demo?.kind==='waterfall'));
+      if(hasProg){
+        bar.setAttribute('aria-valuemax',latest.req.max);
+        bar.setAttribute('aria-valuenow',latest.req.attempt);
+        bar.firstElementChild.style.width=Math.min(100,100*latest.req.attempt/latest.req.max)+'%';
+      }
+    }
+    if(!raw && id==='rp-log' && box.firstElementChild) {
+      $('rp-latest-event').innerHTML=box.firstElementChild.innerHTML;
+    }
+    if(!raw && id==='request-log' && box.firstElementChild) {
+      $('req-latest-event').innerHTML=box.firstElementChild.innerHTML;
+    }
+    if(!raw && id==='rp-log' && source==='runpod_vm' && rpLogMode==='request') {
+      const rows=Array.from(box.children), scan=newestFirst?rows:rows.slice().reverse();
+      const latest=scan.find(row=>row.req);
+      if(state.managed.runpod_vm?.running) text('rp-activity-title',scan.find(row=>row.attempt)?.attempt || 'Provisioning RunPod pod');
+      text('rp-v1',latest?.req.tier || 'Waiting');
+      text('rp-v2',latest?.req.round || '—');
+      text('rp-v3',latest?.req.last || 'Waiting for RunPod…');
+      const bar=$('rp-progress'), hasProg=!!(latest?.req.attempt && latest?.req.max);
+      show('rp-progress',hasProg && !!state.managed.runpod_vm?.running);
       if(hasProg){
         bar.setAttribute('aria-valuemax',latest.req.max);
         bar.setAttribute('aria-valuenow',latest.req.attempt);
@@ -1417,34 +1702,64 @@ $('loss-svg').onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.pre
 new ResizeObserver(()=>{if(state && step==='train')plot();}).observe($('loss-svg'));
 function renderTrain() {
   const t=state.train, p=t.points.at(-1), running=t.status==='running';
+  const pref=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
+  const prefLabel=t.stage==='dpo'?'DPO':'SimPO';
   const history=!running && (t.points.length>0 || ['completed','error','stopped'].includes(t.status));
   const expanded=$('history-toggle').getAttribute('aria-expanded')==='true';
   show('train-form',!running);
+  if(!running)syncTrainTargets();
   show('last-run',history);
   if(history) {
     const outcome={completed:'Complete',error:'Failed',stopped:'Stopped'}[t.status]||'Recorded';
-    text('last-result',`${models[modelKey(t.base_model)].name} · ${outcome}${t.total_steps?` · ${t.current_step}/${t.total_steps} steps`:''}`);
-    text('history-toggle',expanded?'Hide details':'Show details');
+    const provTag=t.provider==='runpod'?'RunPod · ':'';
+    text('last-result',`${provTag}${models[modelKey(t.base_model)].name} · ${outcome}${t.total_steps?` · ${t.current_step}/${t.total_steps} steps`:''}`);
+    text('history-toggle',expanded?'Hide chart & metrics':'Show chart & metrics');
     show('compare',state.exam.leaderboard.length);
   }
   show('training',running || (history && expanded));
   if(!$('training').hidden) {
-    const metrics=[['Step',`${t.current_step||0} / ${t.total_steps||'—'}`],['Epoch',p?`${p.epoch} / ${p.total_epochs}`:'—'],['Loss',p?p.loss.toFixed(4):'—'],['Tokens / sec',num(t.tok_s||null)],[running?'Remaining':'Elapsed',duration(running?t.eta_s:p?.elapsed_s)]];
+    const metrics=pref
+      ? [[`${prefLabel} step`,`${t.simpo_step||0} / ${t.simpo_total_steps}`],['SFT steps',`${t.current_step||0} / ${t.total_steps||'—'}`],[`${prefLabel} loss`,t.simpo_loss!=null?t.simpo_loss.toFixed(4):'—'],['Margin / Pref',t.simpo_margin!=null?`${t.simpo_margin>=0?'+':''}${t.simpo_margin.toFixed(3)} · ${t.simpo_pref_acc??'—'}%`:'—'],['Peak VRAM',t.vram_peak_gb?`${t.vram_peak_gb} / ${t.vram_total_gb||'—'} GB`:'—']]
+      : [['Step',`${t.current_step||0} / ${t.total_steps||'—'}`],['Epoch',p?`${p.epoch} / ${p.total_epochs}`:'—'],['Loss',p?p.loss.toFixed(4):t.last_loss!=null?t.last_loss.toFixed(4):'—'],['Tokens / sec',num(t.tok_s||null)],[running?'Remaining':'Elapsed',duration(running?t.eta_s:p?.elapsed_s)]];
     if (!$('metrics').children.length) $('metrics').innerHTML=metrics.map(()=>'<div><span class="eyebrow"></span><strong></strong></div>').join('');
     metrics.forEach(([label,value],i)=>{const el=$('metrics').children[i];el.firstChild.textContent=label;el.lastChild.textContent=value;});
-    text('detail-metrics',p?`Step ${p.step} · gradient ${p.gnorm} · learning rate ${p.lr}`:'Waiting for the first update.');
-    const id=cleanId(t.current_lesson);
+    text('detail-metrics',pref?`Stage 2 ${prefLabel} · step ${t.simpo_step}/${t.simpo_total_steps} · gradient ${t.simpo_gnorm??'—'}`:p?`Step ${p.step} · gradient ${p.gnorm} · learning rate ${p.lr}`:'Waiting for the first update.');
+    const id=cleanId(t.current_lesson), baseId=baseTaskId(t.current_lesson);
     show('current',id);$('current').dataset.trace=id||'';
     text('current',shortId(id)||'');
-    text('lesson-title',id?state.harvest.tasks.find(r=>r.id===id)?.title||t.current_lang:'Waiting for a recorded lesson.');
+    text('lesson-title',id?state.harvest.tasks.find(r=>r.id===id || r.id===baseId)?.title||t.current_lang:'Waiting for a recorded lesson.');
     text('lesson-label',t.current_micro?'Latest lesson · Micro '+t.current_micro:'Latest lesson');
     text('memory',t.vram_peak_gb?`${t.vram_peak_gb} / ${t.vram_total_gb||'—'} GB`:'—');
     text('util',t.gpu_util==null?'—':t.gpu_util+'%');text('temp',t.gpu_temp==null?'—':t.gpu_temp+' °C');
     plot();
   }
-  show('activity',running || (history && expanded) || t.status==='error');
-  text('activity-title',running?'Run activity':'Last training log');
-  if(!$('activity').hidden)loadLogs('run-log','g4_train');
+  show('activity',running || history || t.status==='error' || !!t.last_line);
+  const provName=t.provider==='runpod'?'RunPod':'Colab';
+  text('activity-title',running?`Live training log · ${provName}${t.external?' · External CLI run':''}`:`Last training log · ${provName}`);
+  const logSrc=t.log_source||(t.provider==='runpod'?'runpod_train':'g4_train');
+  if(!$('activity').hidden)loadLogs('run-log',logSrc);
+  const fs=t.lesson_filmstrip;
+  const hasStrip=!!(fs && fs.test && fs.fail && fs.patch_file && fs.patch_lines?.length && fs.pass);
+  show('lesson-strip',hasStrip);
+  if(hasStrip){
+    text('strip-label',fs.sample?'Packed lesson filmstrip':'Active lesson filmstrip');
+    $('strip-lesson').dataset.trace=fs.id||'';
+    text('strip-lesson',shortId(fs.id)||fs.id);
+    text('strip-title',fs.title||'');
+    text('strip-fail-test',fs.test);
+    text('strip-fail-detail',fs.fail);
+    text('strip-patch-file',fs.patch_file);
+    const diffKey=`${fs.id}|${fs.patch_file}|${fs.patch_lines.join('\n')}`;
+    if($('strip-patch-diff').dataset.key!==diffKey){
+      $('strip-patch-diff').dataset.key=diffKey;
+      $('strip-patch-diff').innerHTML=fs.patch_lines.map(l=>{
+        const cls=l.startsWith('-')?'del':l.startsWith('+')?'add':'ctx';
+        return `<span class="${cls}">${esc(l)}</span>`;
+      }).join('');
+    }
+    text('strip-pass-test',fs.test);
+    text('strip-pass-detail',fs.pass);
+  }
 }
 const caseNames={
   swe26_sympy_cse:'CSE',swe26_sympy_polycyclic:'Group',swe26_sympy_heurisch:'Math',
@@ -1749,36 +2064,373 @@ $('gpu-form').onsubmit=e=>{
   }
 };
 
+let computeLogMode='idle', rpLogMode='idle';
+let computeProvider='colab', providerPicked=false;
+let rpGpuId='NVIDIA RTX PRO 6000 Blackwell Server Edition', rpCloud='SECURE', rpShowForm=false, rpKeyOpen=false;
+let rpIdleOpen=false, colabIdleOpen=false, lastRpFoldMode='', lastColabFoldMode='';
+const revealedPods=new Set();
+const rpState=()=>state?.runpod||{configured:false,pods:[],gpus:[],rate_per_hour_usd:0,idle_timeout_min:10,watchdog_enabled:true};
+const rpActivePods=()=>rpState().pods.filter(p=>['RUNNING','STARTING','CREATED'].includes(p.status));
+const rpIdlePolicy=()=>rpState().watchdog_enabled?`KILN auto-terminates idle RUNNING pods after ${rpState().idle_timeout_min} min of zero GPU/SSH activity.`:'RunPod idle shutdown is off. Server-side auto-stop failsafe still applies.';
+const shortGpu=name=>String(name||'GPU').replace(/^NVIDIA\s+/i,'').replace(/\s+Blackwell\s+(?:Server|Workstation)(?:\s+Edition)?/i,'').replace(/\s+80GB\s+HBM3/i,' 80GB').replace(/-SXM4-80GB/i,' 80GB').trim();
+const maskId=id=>id && id.length>5?'••••'+id.slice(-4):id||'—';
+const shortDur=s=>{
+  if(s==null || !Number.isFinite(s))return '—';
+  const m=Math.max(1,Math.round(s/60));
+  return m>=60?`${Math.floor(m/60)}h\u00a0${m%60}m`:`${m}m`;
+};
+function formatLocalStop(iso){
+  if(!iso)return '—';
+  const d=new Date(iso);
+  if(Number.isNaN(d.getTime()))return iso;
+  const remMin=Math.round((d.getTime()-Date.now())/60000);
+  const local=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+  return remMin>0?`${local} (${Math.floor(remMin/60)}h\u00a0${remMin%60}m\u00a0left)`:local;
+}
+function formatRunway(rp, g, t){
+  const rpActive=rp.pods?.some(p=>['RUNNING','STARTING','CREATED'].includes(p.status));
+  if(rpActive && rp.rate_per_hour_usd>0 && rp.balance_usd!=null){
+    const mins=Math.max(0,Math.floor(60*rp.balance_usd/rp.rate_per_hour_usd));
+    const rw=mins>=60?`~${Math.floor(mins/60)}h ${mins%60}m`:`~${mins}m`;
+    return t.status==='running' && t.provider==='runpod' && t.eta_s!=null?`${rw} (ETA ${shortDur(t.eta_s)})`:`${rw} left`;
+  }
+  if(g.assignments?.length && g.rate_per_hour>0 && g.balance!=null){
+    const hrs=g.balance/g.rate_per_hour;
+    return hrs>=1?`~${Math.floor(hrs)}h ${Math.floor((hrs%1)*60)}m CU`:`~${Math.floor(hrs*60)}m CU`;
+  }
+  return 'Not billing';
+}
+$('provider-bar').onclick=e=>{
+  const btn=e.target.closest('button[data-provider]');
+  if(!btn || !state)return;
+  computeProvider=btn.dataset.provider;
+  providerPicked=true;
+  updateLink();
+  render();
+};
+$('rp-cloud').onchange=e=>{rpCloud=e.target.value;render();};
+$('rp-hardware-toggle').onclick=()=>{
+  const b=$('rp-hardware-toggle');
+  b.setAttribute('aria-expanded',b.getAttribute('aria-expanded')!=='true');
+};
+$('rp-devices').onchange=e=>{rpGpuId=e.target.value;render();};
+$('rp-new-toggle').onclick=()=>{rpShowForm=!rpShowForm;render();};
+$('rp-key-toggle').onclick=()=>{rpKeyOpen=!rpKeyOpen;render();if(rpKeyOpen)$('rp-key-input').focus();};
+$('rp-idle-edit').onclick=()=>{
+  rpIdleOpen=!rpIdleOpen;
+  $('rp-idle-edit').setAttribute('aria-expanded',rpIdleOpen);
+  show('rp-idle-form',rpIdleOpen);
+  text('rp-idle-edit',rpIdleOpen?'Done':'Edit');
+};
+$('colab-idle-edit').onclick=()=>{
+  colabIdleOpen=!colabIdleOpen;
+  $('colab-idle-edit').setAttribute('aria-expanded',colabIdleOpen);
+  show('idle-form',colabIdleOpen);
+  text('colab-idle-edit',colabIdleOpen?'Done':'Edit');
+};
+$('rp-refresh').onclick=()=>refresh(true);
+$('rp-open-train').onclick=()=>selectStep('train');
+$('rp-terminate-all').onclick=()=>{
+  const active=rpActivePods();
+  confirmAction('Terminate all RunPod pods',`Destroy all ${active.length} active RunPod pod(s). Any running work and container files will be lost.`,'Stops RunPod hourly billing immediately.','runpod/terminate',{all:true,confirm_terminate:true},true);
+};
+$('rp-key-clear').onclick=()=>confirmAction('Clear saved RunPod key','Remove the locally saved RunPod API key file from KILN state. Active pods on RunPod will keep running until terminated.','Disconnects RunPod from KILN unless RUNPOD_API_KEY is set in the environment.','runpod/key',{clear:true},true);
+$('rp-key-form').onsubmit=async e=>{
+  e.preventDefault();
+  if(demo){toast('Replay mode · RunPod key cannot be modified in the public demo.');return;}
+  const key=$('rp-key-input').value.trim();
+  if(!key){toast('Enter your RunPod REST API v2 key.');return;}
+  $('rp-key-save').disabled=true;
+  text('rp-key-save','Verifying…');
+  try{
+    const r=await fetch('/api/runpod/key',{method:'POST',headers:{'Content-Type':'application/json','X-Kiln-Control':'1'},body:JSON.stringify({api_key:key})});
+    const res=await r.json();
+    if(!r.ok || !res.ok)throw Error(res.error||'Could not verify RunPod API key');
+    $('rp-key-input').value='';
+    rpKeyOpen=false;
+    toast(res.message||'RunPod connected');
+    await refresh(true);
+  }catch(err){toast(err.message);}
+  finally{$('rp-key-save').disabled=false;text('rp-key-save','Save key');}
+};
+$('rp-pod-list').onclick=async e=>{
+  const revealBtn=e.target.closest('[data-reveal-pod]');
+  if(revealBtn){
+    const pid=revealBtn.dataset.revealPod;
+    if(revealedPods.has(pid))revealedPods.delete(pid); else revealedPods.add(pid);
+    renderRunPod();
+    return;
+  }
+  const copyBtn=e.target.closest('[data-copy-ssh]');
+  if(copyBtn){
+    try{await navigator.clipboard.writeText(copyBtn.dataset.copySsh);toast('SSH command copied');}
+    catch{toast('Copy unavailable — reveal and select the SSH command manually.');}
+    return;
+  }
+  const stopBtn=e.target.closest('[data-stop-train]');
+  if(stopBtn){
+    confirmAction('Stop training','Stop the KILN training controller on this pod. The RunPod pod will remain running and billing until terminated.','Only the controller started by KILN will stop.','train/stop',{},true);
+    return;
+  }
+  const trainBtn=e.target.closest('[data-train-pod]');
+  if(trainBtn){
+    selectStep('train');
+    syncTrainTargets();
+    $('t-target').value='runpod:'+trainBtn.dataset.trainPod;
+    render();
+    return;
+  }
+  const termBtn=e.target.closest('[data-terminate-pod]');
+  if(termBtn){
+    const pod=rpState().pods.find(p=>p.id===termBtn.dataset.terminatePod);
+    if(!pod)return;
+    const t=state.train, onThisPod=t.status==='running' && t.provider==='runpod' && (!t.pod_id || t.pod_id===pod.id);
+    const pref=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
+    const stepNote=onThisPod?(pref?`at ${t.stage.toUpperCase()} step ${t.simpo_step}/${t.simpo_total_steps}`:t.total_steps?`at step ${t.current_step}/${t.total_steps}`:'in progress'):'';
+    const warnRun=onThisPod?` This will kill the active ${models[modelKey(t.base_model)].name} run ${stepNote} — unsaved progress since the last checkpoint will be lost.`:' Any running work and container files will be lost.';
+    confirmAction('Terminate Pod',`Immediately destroy RunPod pod ${maskId(pod.id)} (${pod.gpu_short||pod.gpu_id}, ${pod.cloud||'RunPod'}${pod.datacenter?' · '+pod.datacenter:''}).${warnRun}`,`Stops ${usdRate(pod.cost_per_hour)} billing immediately.`,'runpod/terminate',{pod_id:pod.id,confirm_terminate:true},true);
+  }
+};
+function drawRunPodOptions(){
+  const rp=rpState(), gpus=rp.gpus||[];
+  const rows=[...gpus,{id:'WATERFALL',short:'Auto (Waterfall)',memory:'80–96',min_ram:96,secure_usd:null,community_usd:null}];
+  const priceFor=g=>rpCloud==='COMMUNITY'?g.community_usd:g.secure_usd;
+  const rates=gpus.map(priceFor).filter(v=>Number.isFinite(v));
+  const range=rates.length?`$${Math.min(...rates).toFixed(2)}–$${Math.max(...rates).toFixed(2)}`:'—';
+  const list=$('rp-devices');
+  if(!list.children.length){
+    list.innerHTML=rows.map(g=>`<label class="device"><span><input type="radio" name="rp-device" value="${esc(g.id)}">${esc(g.short)}</span><span class="num">${g.memory} GB</span><span class="num model-count">${g.min_ram} GB</span><span class="meter" aria-hidden="true"><i></i></span><span class="num"></span></label>`).join('');
+  }
+  const ceiling=Math.max(...rates,1);
+  rows.forEach((g,i)=>{
+    const row=list.children[i];
+    if(!row)return;
+    row.querySelector('input').checked=g.id===rpGpuId;
+    const p=priceFor(g);
+    const bar=row.querySelector('.meter');
+    bar.hidden=!p;
+    if(p)bar.firstChild.style.width=`${100*p/ceiling}%`;
+    const label=g.id==='WATERFALL'?range:p!=null?`$${p.toFixed(2)}`:'—';
+    if(row.lastChild.textContent!==label)row.lastChild.textContent=label;
+  });
+  const sel=gpus.find(g=>g.id===rpGpuId), auto=rpGpuId==='WATERFALL';
+  const selPrice=sel?priceFor(sel):null;
+  text('rp-device-summary',auto?`Auto · ${rpCloud}`:`${sel?.short||rpGpuId} · ${sel?.memory||'—'} GB`);
+  text('rp-chosen',auto?`Auto (${rpCloud})`:(sel?.short||rpGpuId));
+  text('rp-price',auto?`~${range}/hr`:selPrice!=null?`~$${selPrice.toFixed(2)}/hr`:'Rate unavailable');
+  text('rp-rate-note',`Billing starts at pod creation.${selPrice!=null?` ~$${(selPrice/2).toFixed(2)} for 30 min.`:''} Server-side stopAt terminates forgotten pods.`);
+  text('rp-policy',!rp.configured?'Connect your RunPod API key below before launching a pod.':rpCloud==='COMMUNITY'?'Community Cloud is cheaper but can have inconsistent host drivers. Secure Cloud is recommended for SXM/Blackwell training. '+rpIdlePolicy():'Secure Cloud recommended for SXM/Blackwell reliability. '+rpIdlePolicy());
+  $('rp-request').disabled=!!(!rp.configured || rp.error || state.missing?.runpod?.length || state.managed.runpod_vm?.running || document.body.hasAttribute('data-stale'));
+}
+$('runpod-form').onsubmit=e=>{
+  e.preventDefault();
+  if($('rp-request').disabled)return;
+  const rp=rpState(), sel=rp.gpus.find(g=>g.id===rpGpuId), auto=rpGpuId==='WATERFALL';
+  const stopHrs=Number($('rp-stop-hrs').value), minRam=Number($('rp-ram').value), volGb=Number($('rp-vol').value), diskGb=Number($('rp-disk').value);
+  const target=auto?`Auto waterfall (${rpCloud} Cloud: RTX PRO 6000 → A100-SXM4 → H100)`:`${sel?.short||rpGpuId} (${rpCloud} Cloud · ${sel?.memory||'—'} GB VRAM)`;
+  confirmAction('Launch RunPod pod',`${target}. Image: ${rp.default_image}. Direct SSH (22/tcp), ${volGb} GB /workspace, ${diskGb} GB disk, ≥${minRam} GB host RAM, hard stopAt +${stopHrs}h, restarts: NEVER.`,`${$('rp-price').textContent} from pod creation. ${rpIdlePolicy()}`,'runpod/request',{gpu_id:rpGpuId,cloud:rpCloud,min_ram_gb:minRam,disk_gb:diskGb,volume_gb:volGb,stop_after_hours:stopHrs,image:rp.default_image,retries:1,confirm_billing:true});
+};
+function setBarProgress(barId, pct){
+  const bar=$(barId), has=Number.isFinite(pct) && pct>=0;
+  show(barId,has);
+  if(has){
+    bar.setAttribute('aria-valuemax',100);
+    bar.setAttribute('aria-valuenow',Math.round(pct));
+    bar.firstElementChild.style.width=Math.min(100,Math.max(0,pct))+'%';
+  }
+}
+function setComputeProgress(pct){setBarProgress('request-progress',pct);}
+function renderRunPod(){
+  const rp=rpState(), {managed,train}=state;
+  const activePods=rpActivePods(), job=managed.runpod_vm;
+  const rpTraining=train.status==='running' && train.provider==='runpod';
+  const hasRpTrainLog=train.provider==='runpod' && !!(train.last_line || train.points?.length || ['completed','error','stopped'].includes(train.status));
+  const requesting=!!job?.running;
+  const configure=!requesting && !rpTraining && (!activePods.length || rpShowForm);
+  show('runpod-form',configure);
+  show('rp-new-toggle',!requesting && !rpTraining && activePods.length>0);
+  text('rp-new-toggle',rpShowForm?'Hide form':'Provision pod');
+  if(configure)drawRunPodOptions();
+  const showRecent=!requesting && !rpTraining && (hasRpTrainLog || (job?.exit!=null && job.exit!==0));
+  rpLogMode=requesting?'request':rpTraining?'train':showRecent?(hasRpTrainLog?'recent-train':'recent-req'):'idle';
+  show('rp-activity',rpLogMode!=='idle');
+  show('rp-summary',rpLogMode==='request' || rpLogMode==='train' || rpLogMode==='recent-train');
+  show('rp-open-train',rpTraining || rpLogMode==='recent-train');
+  const pref=(train.stage==='simpo' || train.stage==='dpo') && train.simpo_total_steps>0;
+  const inActiveSteps=rpLogMode==='train' && (train.points?.length>0 || pref);
+  const foldMode=inActiveSteps?'compact':'full';
+  if(foldMode!==lastRpFoldMode){
+    lastRpFoldMode=foldMode;
+    $('rp-log-fold').open=foldMode==='full';
+  }
+  show('rp-latest-wrap',inActiveSteps);
+  if(rpLogMode==='request'){
+    text('rp-l1','Current GPU');text('rp-l2','Round');text('rp-l3','Last response');text('rp-l4','Billing');
+    text('rp-log-summary','RunPod provisioning log · Newest first');
+    text('rp-activity-age',job?.started_at?duration(Math.max(0,state.ts-job.started_at))+' elapsed':'');
+    text('rp-v4',activePods.length?usdRate(rp.rate_per_hour_usd):'Not started');
+    loadLogs('rp-log','runpod_vm');
+  } else if(rpLogMode==='train' || rpLogMode==='recent-train'){
+    const m=models[modelKey(train.base_model)];
+    const prefLabel=train.stage==='dpo'?'DPO':'SimPO';
+    const pct=train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
+    const phase=train.phase||(rpTraining?(pref?`Training ${prefLabel}`:'Training LoRA'):train.status==='completed'?'Complete':train.status==='error'?'Failed':'Stopped');
+    const detail=train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
+    const speedEta=train.phase_eta?`ETA\u00a0${train.phase_eta}`:train.eta_s!=null && rpTraining?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${shortDur(train.eta_s)}\u00a0left`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
+    text('rp-activity-title',`${rpTraining?'Pod workload':'Last RunPod job'} · ${m.name}`);
+    text('rp-activity-age',rpTraining?(train.log_age_s!=null && train.log_age_s>5?`Updated ${train.log_age_s}s ago`:'Live'):train.status==='completed'?'Complete':'');
+    text('rp-l1','Phase');text('rp-l2','Progress');text('rp-l3','Speed / ETA');text('rp-l4','Peak VRAM');
+    text('rp-v1',phase);
+    text('rp-v2',pct!=null?`${Math.round(pct)}%${detail?' · '+detail:''}`:detail||'—');
+    text('rp-v3',speedEta);
+    text('rp-v4',train.vram_peak_gb?`${train.vram_peak_gb} / ${train.vram_total_gb||'—'} GB`:'—');
+    text('rp-log-summary',inActiveSteps?'Recent events (full log & loss curve on 04 Train)':rpTraining?(train.external?'Live RunPod log · External CLI run':'Live RunPod log'):'Last RunPod log');
+    setBarProgress('rp-progress',pct);
+    loadLogs('rp-log','runpod_train');
+  } else if(rpLogMode==='recent-req'){
+    text('rp-activity-title','Last RunPod request');
+    text('rp-activity-age','');
+    text('rp-log-summary','RunPod provisioning log · Newest first');
+    setBarProgress('rp-progress',null);
+    loadLogs('rp-log','runpod_vm');
+  }
+  show('rp-key-panel',!demo && (!rp.configured || rpKeyOpen));
+  show('rp-key-clear',!demo && rp.key_source==='state');
+  text('rp-key-toggle',rp.configured?(rpKeyOpen?'Hide key':'Edit key'):'Connect key');
+  text('rp-balance',!rp.configured?'Not connected':rp.error?'Error':rp.balance_usd==null?'Balance —':`$${rp.balance_usd.toFixed(2)}`);
+  text('rp-vms',!rp.configured?'Connect API key to manage pods.':rp.error?rp.error:activePods.length?`· ${activePods.length} pod${activePods.length>1?'s':''} (${usdRate(rp.rate_per_hour_usd)})`:'· not billing');
+  text('rp-watchdog',!rp.watchdog_enabled?'Disabled':rp.active_gpu_work?`Paused (${rp.idle_timeout_min}m limit)`:rp.idle_remaining_s!=null?'In '+duration(rp.idle_remaining_s):`${rp.idle_timeout_min} min`);
+  show('rp-terminate-all',activePods.length>1);
+  const plist=$('rp-pod-list');
+  const psig=JSON.stringify(rp.pods.map(p=>[p.id,p.status,p.cost_per_hour,p.datacenter,p.runtime?.gpu_util,p.runtime?.gpu_mem_util,p.runtime?.uptime_s,p.ssh_direct?.command,p.stop_at,rpTraining,!!managed.runpod_train?.running,train.current_step,train.total_steps,train.simpo_step,train.simpo_total_steps,train.stage,revealedPods.has(p.id)]));
+  if(psig!==plist.dataset.key){
+    plist.dataset.key=psig;
+    plist.innerHTML=rp.pods.map(p=>{
+      const statusCls=p.status==='RUNNING'?'good':['STARTING','CREATED'].includes(p.status)?'warn':'muted';
+      const rt=p.runtime;
+      const shown=revealedPods.has(p.id);
+      const metrics=[p.gpu_short||p.gpu_id,usdRate(p.cost_per_hour),rt?.gpu_util!=null&&`GPU ${rt.gpu_util}%`,rt?.gpu_mem_util!=null&&`Mem util ${rt.gpu_mem_util}%`,p.ram_gb&&`${p.ram_gb} GB RAM`,rt?.uptime_s!=null&&`Up ${shortDur(rt.uptime_s)}`].filter(Boolean).join(' · ');
+      const sshReal=p.ssh_direct?.command||'';
+      const sshDisplay=shown?(p.ssh_direct?`ssh ${p.ssh_direct.username}@${p.ssh_direct.host} -p\u00a0${p.ssh_direct.port}`:''):'ssh root@•••• -p\u00a0••••';
+      const isLive=['RUNNING','STARTING','CREATED'].includes(p.status);
+      const onThisPod=rpTraining && (!train.pod_id || train.pod_id===p.id);
+      const stepTag=onThisPod?(pref?` at ${train.stage.toUpperCase()} step ${train.simpo_step}`:train.total_steps?` at step ${train.current_step}`:''):'';
+      const termLabel=onThisPod?`Terminate pod · ends run${stepTag} · stops ${usdRate(p.cost_per_hour)}`:`Terminate pod · stops ${usdRate(p.cost_per_hour)}`;
+      return `<div class="rp-pod">
+        <div class="split"><span><strong>${esc(p.name)}</strong> <small class="muted">· ${esc(shown?p.id:maskId(p.id))}</small></span><span class="eyebrow ${statusCls}">${esc(p.status)} · ${esc([p.cloud,p.datacenter].filter(Boolean).join(' · '))}</span></div>
+        <div class="small">${esc(metrics)}</div>
+        <div class="small" title="Server-side RunPod stopAt failsafe">Auto-stop: <strong>${esc(formatLocalStop(p.stop_at))}</strong>${p.volume_gb?` · /workspace ${p.volume_gb} GB`:''}</div>
+        ${sshReal?`<div class="rp-ssh"><code>${esc(sshDisplay)}</code><button type="button" data-reveal-pod="${esc(p.id)}">${shown?'Hide':'Reveal'}</button><button type="button" data-copy-ssh="${esc(sshReal)}">Copy SSH</button></div>`:''}
+        ${isLive?`<div class="rp-pod-actions">
+          ${onThisPod?(managed.runpod_train?.running?`<button type="button" data-stop-train>Stop training (pod keeps billing)</button>`:`<small class="muted">External CLI run · stop in original session (pod keeps billing)</small>`):''}
+          ${p.status==='RUNNING' && !rpTraining && state.curate.exported_count?`<button type="button" data-train-pod="${esc(p.id)}">Set up training</button>`:''}
+          <button type="button" class="danger" data-terminate-pod="${esc(p.id)}">${esc(termLabel)}</button>
+        </div>`:''}
+      </div>`;
+    }).join('');
+  }
+}
+$('compute-open-train').onclick=()=>selectStep('train');
 function renderCompute(){
   const {colab:g,compute:q,managed,train}=state;
-  const job=managed.colab_vm, assigned=g.assignments.length, training=train.status==='running';
+  const rp=rpState(), rpPods=rpActivePods();
+  const rpTrain=train.status==='running' && train.provider==='runpod';
+  const colabTrain=train.status==='running' && train.provider!=='runpod';
+  $('prov-runpod').setAttribute('aria-pressed',computeProvider==='runpod');
+  $('prov-colab').setAttribute('aria-pressed',computeProvider==='colab');
+  const rpStatus=demo?(rpPods.length?usdRate(rp.rate_per_hour_usd):'not billing'):!rp.configured?'key needed':rp.error?'unavailable':managed.runpod_vm?.running?'provisioning':rpPods.length?usdRate(rp.rate_per_hour_usd):'not billing';
+  const colabStatus=demo?(managed.colab_vm?.running?'requesting':g.assignments.length?liveRate():'not billing'):g.error?'unavailable':managed.colab_vm?.running?'requesting':g.assignments.length?liveRate():'not billing';
+  text('prov-runpod-status',rpStatus);
+  $('prov-runpod-status').classList.toggle('good',!demo && rpPods.length>0);
+  text('prov-colab-status',colabStatus);
+  $('prov-colab-status').classList.toggle('good',!demo && g.assignments.length>0);
+  show('runpod-pane',computeProvider==='runpod');
+  show('colab-pane',computeProvider==='colab');
+  if(computeProvider==='runpod'){
+    renderRunPod();
+    if($('sku-catalog').open)drawSKUs();
+    return;
+  }
+  const job=managed.colab_vm, assigned=g.assignments.length;
   const sessions=g.sessions||[];
   attached=sessions.length===1?sessions[0]:null;
   const canLoad=attached && q?.connected && q.recipes.some(r=>r.device===attached.device);
-  const configure=q && !training && !awaitingGPU && !job?.running && !q.active && (!assigned||canLoad);
+  const configure=q && !colabTrain && !awaitingGPU && !job?.running && !q.active && (!assigned||canLoad);
   show('gpu-form',configure);
   if(configure)drawOptions();
   if($('sku-catalog').open)drawSKUs();
-  const log=job?.running || (!q?.active && job && (job.exit || demo?.kind==='waterfall'));
   const requesting=!!(job?.running || demo?.kind==='waterfall');
-  show('request-activity',log);
-  show('request-summary',requesting);
+  const serving=!!q?.active;
+  const hasColabTrainLog=train.provider!=='runpod' && !!(train.last_line || train.points?.length || ['completed','error','stopped'].includes(train.status));
+  const showRecent=!requesting && !serving && !colabTrain && ((assigned && (hasColabTrainLog || job)) || (!q?.active && job?.exit));
+  computeLogMode=requesting?'request':serving?'serve':colabTrain?'train':showRecent?(hasColabTrainLog?'recent-train':'recent-req'):'idle';
+  const showPanel=computeLogMode!=='idle';
+  show('request-activity',showPanel);
+  show('request-summary',requesting || serving || colabTrain || computeLogMode==='recent-train');
   show('request-guide',!!job?.running);
-  if(log){
-    if(!job.running)text('request-title','Last GPU request');
-    text('request-age',job.running && job.started_at?duration(Math.max(0,state.ts-job.started_at))+' elapsed':'');
+  show('compute-open-train',colabTrain || computeLogMode==='recent-train');
+  const pref=(train.stage==='simpo' || train.stage==='dpo') && train.simpo_total_steps>0;
+  const inColabSteps=computeLogMode==='train' && (train.points?.length>0 || pref);
+  const cFold=inColabSteps?'compact':'full';
+  if(cFold!==lastColabFoldMode){
+    lastColabFoldMode=cFold;
+    $('req-log-fold').open=cFold==='full';
+  }
+  show('req-latest-wrap',inColabSteps);
+  if(computeLogMode==='request'){
+    text('req-l1','Current tier');text('req-l2','Round');text('req-l3','Last response');text('req-l4','Billing');
+    text('req-log-label','Attempt log · Newest first');
+    if(!job?.running)text('request-title','GPU request');
+    text('request-age',job?.running && job.started_at?duration(Math.max(0,state.ts-job.started_at))+' elapsed':'');
     text('req-billing',assigned?liveRate():'Not started');
     loadLogs('request-log','colab_vm');
+  } else if(computeLogMode==='serve'){
+    const rec=q.recipes.find(r=>r.id===q.selected);
+    const stageLabel=({requesting:'Requesting hardware',uploading:'Uploading files',bootstrapping:'Bootstrapping runtime',loading:'Loading model',ready:'Model ready',stopping:'Stopping model & VM'})[q.stage]||q.stage;
+    const pct=Number.isFinite(q.progress)?q.progress:(q.stage==='ready'?100:null);
+    text('request-title',`${rec?rec.model:'ColabLLM'} · ${stageLabel}`);
+    text('request-age',q.idle_left!=null?'Idle stop in '+duration(q.idle_left):'');
+    text('req-l1','Stage');text('req-l2','Progress');text('req-l3','Model');text('req-l4','Billing');
+    text('req-tier',stageLabel);
+    text('req-attempt',pct!=null?`${Math.round(pct)}%`:'—');
+    text('req-last',rec?modelLabel(rec):'ColabLLM');
+    text('req-billing',assigned?liveRate():'Not started');
+    text('req-log-label','ColabLLM activity log · Newest first');
+    setComputeProgress(pct);
+    loadLogs('request-log','colabllm');
+  } else if(computeLogMode==='train' || computeLogMode==='recent-train'){
+    const m=models[modelKey(train.base_model)];
+    const prefLabel=train.stage==='dpo'?'DPO':'SimPO';
+    const pct=train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
+    const phase=train.phase||(colabTrain?(pref?`Training ${prefLabel}`:'Training LoRA'):train.status==='completed'?'Complete':train.status==='error'?'Failed':'Stopped');
+    const detail=train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
+    const speedEta=train.phase_eta?`ETA\u00a0${train.phase_eta}`:train.eta_s!=null && colabTrain?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${shortDur(train.eta_s)}\u00a0left`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
+    text('request-title',`${colabTrain?'VM workload':'Last VM job'} · ${m.name}`);
+    text('request-age',colabTrain?(train.log_age_s!=null && train.log_age_s>5?`Updated ${train.log_age_s}s ago`:'Live'):train.status==='completed'?'Complete':'');
+    text('req-l1','Phase');text('req-l2','Progress');text('req-l3','Speed / ETA');text('req-l4','Peak VRAM');
+    text('req-tier',phase);
+    text('req-attempt',pct!=null?`${Math.round(pct)}%${detail?' · '+detail:''}`:detail||'—');
+    text('req-last',speedEta);
+    text('req-billing',train.vram_peak_gb?`${train.vram_peak_gb} / ${train.vram_total_gb||'—'} GB`:'—');
+    text('req-log-label',inColabSteps?'Recent events (full log & loss curve on 04 Train)':colabTrain?(train.external?'Live VM log · External CLI run':'Live VM log'):'Last VM log');
+    setComputeProgress(pct);
+    loadLogs('request-log','g4_train');
+  } else if(computeLogMode==='recent-req'){
+    text('request-title','Last GPU request');
+    text('request-age','');
+    text('req-log-label','Attempt log · Newest first');
+    setComputeProgress(null);
+    loadLogs('request-log','colab_vm');
   }
-  text('balance',g.error?'':g.balance==null?'Balance unavailable':g.balance.toFixed(2)+' CU available');
-  text('watchdog',!g.watchdog_enabled?'Idle shutdown disabled':training||q?.busy?'KILN idle shutdown paused':g.idle_remaining_s!=null?'Idle shutdown in '+duration(g.idle_remaining_s):`Idle shutdown after ${g.idle_timeout_min} minutes`);
-  text('vms',g.error?'Could not refresh Colab. Check the CLI connection.':assigned?`${assigned} active VM${assigned>1?'s':''} · ${liveRate()} total${g.uptime_s!=null?' · observed for '+duration(g.uptime_s):''}`:job?.running?'Waiting for an assignment.':'No active VMs.');
+  text('balance',g.error?'Unavailable':g.balance==null?'Balance —':g.balance.toFixed(1)+' CU');
+  text('watchdog',!g.watchdog_enabled?'Disabled':colabTrain||q?.busy?`Paused (${g.idle_timeout_min}m limit)`:g.idle_remaining_s!=null?'In '+duration(g.idle_remaining_s):`${g.idle_timeout_min} min`);
+  text('vms',g.error?'· check CLI connection':assigned?`· ${assigned} VM${assigned>1?'s':''} (${liveRate()})`:job?.running?'· requesting':'· not billing');
   show('terminate',!q?.active && (assigned>1 || (assigned && !sessions.length)));
   const list=$('session-list');
-  const key=sessions.map(s=>s.endpoint).join(',')+Boolean(q?.active);
+  const key=sessions.map(s=>s.endpoint).join(',')+Boolean(q?.active)+colabTrain+train.current_step;
   if(key!==list.dataset.key){
     list.dataset.key=key;
-    list.innerHTML=sessions.map(s=>`<div class="split pad"><span>${esc(deviceName(s.device))} · ${esc(s.endpoint)}</span>${q.active?'':`<button class="danger" data-release="${esc(s.endpoint)}">Release VM</button>`}</div>`).join('');
+    list.innerHTML=sessions.map(s=>`<div class="split pad"><span>${esc(deviceName(s.device))} · ${esc(maskId(s.endpoint))}</span>${q.active?'':`<button class="danger" data-release="${esc(s.endpoint)}">${colabTrain?`Release VM · ends run`:'Release VM'}</button>`}</div>`).join('');
   }
 }
 $('session-list').onclick=e=>{
@@ -1789,50 +2441,83 @@ $('session-list').onclick=e=>{
 function render() {
   if(!state)return;
   const {train:t,collect:c,curate:d,harvest:h,colab:g,managed}=state;
-  const gpu=awaitingGPU||managed.colab_vm?.running, training=t.status==='running', collecting=c.active||managed.collect?.running, harvesting=h.active||managed.harvest?.running;
+  const rp=rpState(), rpPods=rpActivePods();
+  const rpReq=!!managed.runpod_vm?.running, colabReq=!!managed.colab_vm?.running;
+  const gpu=awaitingGPU||colabReq||rpReq, training=t.status==='running', collecting=c.active||managed.collect?.running, harvesting=h.active||managed.harvest?.running;
   const q=state.compute, serving=q?.active;
+  if(!providerPicked){
+    if(rpPods.length || rpReq || (training && t.provider==='runpod')) computeProvider='runpod';
+    else if(g.assignments.length || colabReq || serving || (training && t.provider!=='runpod')) computeProvider='colab';
+    else if(demo) computeProvider='colab';
+    else if(rp.configured && (g.error || state.missing?.gpu)) computeProvider='runpod';
+    else computeProvider=rp.configured?'runpod':'colab';
+  }
   const active=training?'train':gpu||serving?'compute':collecting?'collect':harvesting?'harvest':null;
   step ||= training||demo||managed.collect?.running||managed.harvest?.running ? active||'train' : 'compute';
   show('compute',step==='compute');
-  show('sku-open',step==='compute' && q);
-  if(q)text('sku-open',`Model SKUs (${q.recipes.length})`);
+  show('provider-bar',step==='compute');
+  show('sku-open',step==='compute' && computeProvider==='colab' && q);
+  if(q)text('sku-open',`Colab model SKUs (${q.recipes.length})`);
   show('share',step==='exam' && state.exam.leaderboard.length);
-  const assigned=g.assignments.length>0, missing=state.missing||{};
-  const jobs=[gpu && 'Requesting compute',serving && (q.stage==='ready'?'Serving model':'Model · '+q.stage),training && 'Training',collecting && 'Recording',harvesting && 'Finding bugs'].filter(Boolean);
+  const colabAssigned=g.assignments.length>0, rpAssigned=rpPods.length>0, anyAssigned=colabAssigned||rpAssigned;
+  const missing=state.missing||{};
+  const prefActive=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
+  const prefLabel=t.stage==='dpo'?'DPO':'SimPO';
+  const jobs=[rpReq && 'Provisioning RunPod',colabReq && 'Requesting Colab',serving && (q.stage==='ready'?'Serving model':'Model · '+q.stage),training && `Training${prefActive?' · '+prefLabel:''}${t.provider==='runpod'?' (RunPod)':''}`,collecting && 'Recording',harvesting && 'Finding bugs'].filter(Boolean);
   const stale=document.body.hasAttribute('data-stale');
   text('job-state',stale?'Status unknown':demo?.paused && (gpu||training)?'Replay paused':jobs.join(' + ')||'No jobs running');
   const balance=g.balance==null?'Balance unavailable':g.balance.toFixed(2)+' CU available';
   const rate=liveRate();
-  const device=assigned && (g.sessions?.length?deviceName(g.sessions[0].device):g.assignments[0].match(/\b(G4|H100|A100|T4|L4)\b/i)?.[0]);
-  text('view-name',step==='compute'?'Colab compute':stageNames[stages.indexOf(step)]);
-  text('signal-colab',demo?'Replay':g.error?'Unavailable':missing.gpu?'Setup required':g.balance!=null?'Connected':'Not verified');
-  $('signal-colab').classList.toggle('good',!demo && !g.error && !missing.gpu && g.balance!=null);
-  text('signal-vm',g.error?'Unknown':assigned?`${g.assignments.length} · ${device||'Colab'}`:gpu?'Requesting':'None assigned');
-  text('signal-rate',g.error||missing.gpu?'Unknown':assigned||g.rate_per_hour?rate:'No active VM');
-  text('signal-balance',g.balance==null?'Unknown':g.balance.toFixed(2)+' CU');
-  text('signal-idle',serving?q.idle?`${q.idle} min`:'Off':g.watchdog_enabled?`${g.idle_timeout_min} min`:'Off');
-  text('signal-model',demo?'Replay only':serving?q.stage:q?.connected?'Standby':'Offline');
+  const device=colabAssigned && (g.sessions?.length?deviceName(g.sessions[0].device):g.assignments[0].match(/\b(G4|H100|A100|T4|L4)\b/i)?.[0]);
+  const rpDevice=rpAssigned && (rpPods[0].gpu_short||rpPods[0].gpu_id||'RunPod GPU');
+  const rpDeviceCompact=rpAssigned && shortGpu(rpDevice);
+  const rpRate=rp.rate_per_hour_usd>0?usdRate(rp.rate_per_hour_usd):'';
+  text('view-name',step==='compute'?'GPU compute':stageNames[stages.indexOf(step)]);
+  const rpBal=rp.balance_usd!=null?`$${rp.balance_usd.toFixed(2)}`:'—';
+  const colabBal=g.balance!=null?`${g.balance.toFixed(1)} CU`:'—';
+  const rpCell=demo?`${rpAssigned?rpRate:'Not billing'} · ${rpBal}`:!rp.configured?'Not connected':rp.error?'Unavailable':rpAssigned?`${rpRate} · ${rpBal}`:`Not billing · ${rpBal}`;
+  const colabCell=demo?`${colabAssigned?rate:'Not billing'} · ${colabBal}`:g.error?'Unavailable':missing.gpu?'Setup needed':colabAssigned?`${rate} · ${colabBal}`:`Not billing · ${colabBal}`;
+  text('signal-runpod',rpCell);
+  $('signal-runpod').classList.toggle('good',!demo && rpAssigned);
+  text('signal-colab',colabCell);
+  $('signal-colab').classList.toggle('good',!demo && colabAssigned);
+  const activeGpuText=rpAssigned && colabAssigned?`${rpPods.length+g.assignments.length} · RunPod + Colab`:rpAssigned?`${rpPods.length} · ${rpDeviceCompact}`:colabAssigned?`${g.assignments.length} · ${device||'Colab VM'}`:rpReq?'Provisioning':colabReq?'Requesting':(g.error && !rp.configured)?'Unknown':'None assigned';
+  text('signal-vm',activeGpuText);
+  $('signal-vm').title=rpAssigned?rpDevice:colabAssigned?(device||'Colab VM'):'';
+  text('signal-runway',formatRunway(rp,g,t));
+  const idleFocusRp=rpAssigned || (computeProvider==='runpod' && !colabAssigned && !serving);
+  const idleCell=idleFocusRp?(!rp.watchdog_enabled?'Off':rp.active_gpu_work?`Paused (${rp.idle_timeout_min}m)`:rp.idle_remaining_s!=null?`In ${shortDur(rp.idle_remaining_s)}`:`${rp.idle_timeout_min} min`):(serving?(q.idle?`${q.idle} min`:'Off'):!g.watchdog_enabled?'Off':(training && t.provider!=='runpod')?`Paused (${g.idle_timeout_min}m)`:g.idle_remaining_s!=null?`In ${shortDur(g.idle_remaining_s)}`:`${g.idle_timeout_min} min`);
+  text('signal-idle',idleCell);
+  text('signal-model',demo?'Replay only':rpAssigned && rpPods[0].ssh_direct?'Direct SSH':serving?`ColabLLM · ${q.stage}`:q?.connected?'ColabLLM standby':rp.configured?'RunPod ready':'Standby');
   text('build-label',`KILN ${$('version').textContent}`);
   text('connection',demo?'Replay · No billing':stale?'Runner disconnected':'Runner connected');
   text('footer-summary',`${h.total} bugs · ${c.passed_runs} solutions · ${d.exported_count} packed · ${state.exam.leaderboard.length} evaluations`);
   const rig=state.rig;
-  const readings=[...rig.gpus.map(r=>`${r.name} · ${num(r.vram_used_mb)} / ${num(r.vram_total_mb)} MB`),`RAM · ${rig.ram_used_gb} / ${rig.ram_total_gb} GB`];
+  const gb=mb=>(mb/1024).toFixed(1);
+  const gbTot=mb=>Math.round(mb/1024);
+  const readings=[...rig.gpus.map(r=>`${r.name} · ${gb(r.vram_used_mb)}/${gbTot(r.vram_total_mb)} GB`),`RAM · ${rig.ram_used_gb}/${rig.ram_total_gb} GB`];
   text('rig',readings.join(' · '));
   if($('rig-readings').dataset.value!==$('rig').textContent){
     $('rig-readings').dataset.value=$('rig').textContent;
     $('rig-readings').innerHTML=readings.map(r=>`<p>${esc(r)}</p>`).join('');
   }
   if(step==='compute')$('compute-nav').setAttribute('aria-current','page');else $('compute-nav').removeAttribute('aria-current');
-  text('resource-state',stale?'Colab status unknown':assigned?`${device||'Colab VM'} assigned${g.assignments.length>1?` + ${g.assignments.length-1} more`:''}`:
-    gpu||serving?'Waiting for Colab':missing.gpu?'Colab setup required':g.error?'Colab unavailable':'No GPU assigned');
-  text('resource-cost',stale?'Last reading unavailable':assigned?`${rate} · ${balance}`:balance);
-  const canRequest=!assigned && !gpu && !training && !serving && !missing.gpu && !g.error;
-  text('gpu-action',gpu?'View request':assigned||training||serving?'Manage GPU':missing.gpu?'Set up GPU':g.error?'Check Colab':step==='compute' && !demo?'Review request':'Request GPU');
+  text('resource-state',stale?'GPU status unknown':rpAssigned && colabAssigned?`RunPod + Colab (${rpPods.length+g.assignments.length})`:rpAssigned?`RunPod · ${rpDeviceCompact}${rpPods.length>1?` + ${rpPods.length-1}`:''}`:colabAssigned?`Colab · ${device||'VM'}${g.assignments.length>1?` + ${g.assignments.length-1}`:''}`:
+    rpReq?'Provisioning RunPod':colabReq||serving?'Waiting for Colab':!rp.configured && missing.gpu?'GPU setup required':!rp.configured && g.error?'Compute unavailable':'No GPU assigned');
+  const resCostParts=[];
+  if(rpAssigned)resCostParts.push(`${rpRate}${rp.balance_usd!=null?` · $${rp.balance_usd.toFixed(2)}`:''}`);
+  if(colabAssigned)resCostParts.push(`${rate}${g.balance!=null?` · ${g.balance.toFixed(1)} CU`:''}`);
+  if(!resCostParts.length){
+    resCostParts.push('Not billing');
+  }
+  text('resource-cost',stale?'Last reading unavailable':resCostParts.join(' + '));
+  const canRequest=!anyAssigned && !gpu && !training && !serving && (rp.configured || (!missing.gpu && !g.error));
+  text('gpu-action',gpu?'View request':anyAssigned||training||serving?'Manage GPU':(!rp.configured && missing.gpu)?'Set up GPU':step==='compute' && !demo?'Review request':'Request GPU');
   $('gpu-action').classList.toggle('primary',canRequest && step!=='compute');
   if(step==='compute')$('gpu-action').setAttribute('aria-current','page');else $('gpu-action').removeAttribute('aria-current');
   $('gpu-action').disabled=awaitingGPU||stale;
   const workers=c.active_workers.length;
-  const counts=[harvesting?'Scanning':`${h.total} bugs`,collecting?(workers?`${workers} worker${workers===1?'':'s'}`:'Recording'):`${c.passed_runs} saved`,`${d.exported_count} packed`,training?t.total_steps?`${t.current_step||0}/${t.total_steps}`:'Starting':t.status==='completed'?'Complete':'Idle',`${state.exam.leaderboard.length} runs`];
+  const counts=[harvesting?'Scanning':`${h.total} bugs`,collecting?(workers?`${workers} worker${workers===1?'':'s'}`:'Recording'):`${c.passed_runs} saved`,`${d.exported_count} packed`,training?(prefActive?`${prefLabel} ${t.simpo_step||0}/${t.simpo_total_steps}`:t.total_steps?`${t.current_step||0}/${t.total_steps}`:t.progress_pct!=null?`${Math.round(t.progress_pct)}%`:'Starting'):t.status==='completed'?'Complete':'Idle',`${state.exam.leaderboard.length} runs`];
   const stagesRunning=[harvesting,collecting,false,training,false];
   stages.forEach((id,i)=>{
     const button=$('steps').children[i];
@@ -1847,36 +2532,64 @@ function render() {
   const configure=key=>{const el=$(key+'-settings');el.open=true;el.scrollIntoView({block:'center'});el.querySelector('select,input').focus({preventScroll:true});};
   const nav=(label,id)=>action(label,()=>selectStep(id));
   const stopJob=(label,path,effect)=>action(label,()=>confirmAction(label,effect,'Only the controller started by KILN will stop.',path,{},true));
-  const trainable=demo || (g.sessions?.length===1 && q.devices.some(x=>x.train && x.id===g.sessions[0].device));
+  const targets=trainableTargets();
+  const trainable=targets.length>0;
   if(step==='compute'){
-    title='Request a GPU';
-    status='Use any Colab GPU or TPU for your own CLI/script workloads, serve a model via ColabLLM, or train a LoRA. No training setup required. Colab checks capacity on request.';
-    const job=managed.colab_vm;
-    if(serving){
-      const selected=q.recipes.find(r=>r.id===q.selected);
-      title=({requesting:'Requesting hardware',uploading:'Uploading files',bootstrapping:'Setting up the runtime',loading:'Loading model',ready:'Model ready',stopping:'Stopping model and VM'})[q.stage];
-      status=`${selected?modelLabel(selected)+' · '+deviceName(selected.device):'ColabLLM'}. ${q.stage==='ready'?'Open ColabLLM on the runner at http://127.0.0.1:3020/ for chat. ':''}${q.idle_left!=null?'Idle shutdown in '+duration(q.idle_left):modelPolicy()}`;
-      if(q.stage!=='stopping' && q.selected)stop=action('Stop model & VM',()=>confirmAction('Stop model & VM',`Stop ${selected?.model||'ColabLLM'} and release its VM. Unsaved files will be lost.`,'Check Colab for release before assuming billing stopped.','colab/model/stop',{recipe:q.selected,confirm_terminate:true},true));
-    } else if(gpu){
-      title=assigned?'Connecting to the VM':'Requesting Colab hardware';
-      status=assigned?`Billing: ${rate}. Registering the session on the runner.`:'Waiting for Colab. Billing starts on assignment.';
-      if(job?.running)stop=stopJob('Stop request','colab/request/stop','Cancel retries. Any assigned VM keeps billing.');
-    } else if(g.error){
-      title='Colab status unknown';status='Check the CLI connection and refresh Colab before requesting another VM.';
-    } else if(assigned){
-      title=`${device||'Colab VM'} assigned`;
-      status=training?'Training is using this session.':job?.exit===0 && job.endpoint===g.sessions?.[0]?.endpoint?`Use session kiln-g4 with the Colab CLI on the runner. Billing: ${rate}.`:job?.exit && job.endpoint?'Connection failed. The VM is still billing. Check the request log.':`Billing: ${rate}. Release the VM when finished.`;
-      if(trainable && !training && d.exported_count && !q?.busy)next=nav('Set up training','train');
-    } else if(q?.stage==='failed'){
-      title='Model launch failed';status='No VM reported. Check ColabLLM on the runner before retrying.';
-    } else if(job?.exit){
-      title=[-15,130].includes(job.exit)?'Request stopped':'Request failed';
-      status='No VM reported. Review the last request below or choose different hardware.';
-    } else if(demo){
-      title='Replay a GPU request';status='Watch the recorded automatic search. No billing.';
-      next=action('Replay request',()=>confirmAction('Replay GPU request','Replay the recorded automatic search. No GPU will be allocated.','No billing.','colab/request'));
-    } else if(deviceId.startsWith('V')){
-      title='Request a TPU';
+    if(computeProvider==='runpod'){
+      const rpJob=managed.runpod_vm;
+      title='Provision a RunPod GPU';
+      status='Launch direct-SSH RunPod Pods (PyTorch 2.12.1 + CUDA 12.8.1) on Secure or Community Cloud for any workload or LoRA training. No dataset required.';
+      if(rpReq){
+        title=rpAssigned?'Connecting to RunPod pod':'Provisioning RunPod hardware';
+        status=rpAssigned?`Billing: ${rpRate}. Waiting for direct SSH readiness.`:'Requesting pod via RunPod REST API v2. Billing starts on pod creation.';
+        stop=stopJob('Stop request','runpod/request/stop','Stop the provisioning controller. Any already-created pod keeps billing until terminated.');
+      } else if(!rp.configured){
+        title='Connect RunPod API key';
+        status='Enter your RunPod REST API v2 token below (stored locally with 0600 permissions) or set RUNPOD_API_KEY in the server environment.';
+      } else if(rp.error){
+        title='RunPod status unknown';
+        status=rp.error;
+      } else if(rpAssigned){
+        const p0=rpPods[0];
+        const rpTrain=training && t.provider==='runpod';
+        title=rpTrain?(prefActive?`Training ${prefLabel} · Step ${t.simpo_step} of ${t.simpo_total_steps} · ${model.name}`:t.total_steps?`Training · Step ${t.current_step} of ${t.total_steps} · ${model.name}`:`${t.phase||'Starting training'} · ${model.name}`):`RunPod ready · ${rpDevice}`;
+        status=`${p0.cloud||'RunPod'}${p0.datacenter?' ('+p0.datacenter+')':''} · ${usdRate(p0.cost_per_hour)}${rp.balance_usd!=null?` · $${rp.balance_usd.toFixed(2)} balance`:''}${rpTrain?(t.external?' · External CLI run':' · Managed run'):' · Idle, billing until terminated.'}`;
+        if(p0.status==='RUNNING' && !rpTrain && d.exported_count)next=nav('Set up training','train');
+      } else if(rpJob?.exit){
+        title=[-15,130].includes(rpJob.exit)?'RunPod request stopped':'RunPod request failed';
+        status='No active pod reported. Review the request log below or try another GPU.';
+      }
+    } else {
+      title='Request a Colab GPU';
+      status='Use any Google Colab GPU or TPU for your own CLI/script workloads, serve a model via ColabLLM, or train a LoRA. No training setup required. Colab checks capacity on request.';
+      const job=managed.colab_vm;
+      if(serving){
+        const selected=q.recipes.find(r=>r.id===q.selected);
+        title=({requesting:'Requesting hardware',uploading:'Uploading files',bootstrapping:'Setting up the runtime',loading:'Loading model',ready:'Model ready',stopping:'Stopping model and VM'})[q.stage];
+        status=`${selected?modelLabel(selected)+' · '+deviceName(selected.device):'ColabLLM'}. ${q.stage==='ready'?'Open ColabLLM on the runner at http://127.0.0.1:3020/ for chat. ':''}${q.idle_left!=null?'Idle shutdown in '+duration(q.idle_left):modelPolicy()}`;
+        if(q.stage!=='stopping' && q.selected)stop=action('Stop model & VM',()=>confirmAction('Stop model & VM',`Stop ${selected?.model||'ColabLLM'} and release its VM. Unsaved files will be lost.`,'Check Colab for release before assuming billing stopped.','colab/model/stop',{recipe:q.selected,confirm_terminate:true},true));
+      } else if(colabReq || (awaitingGPU && computeProvider==='colab')){
+        title=colabAssigned?'Connecting to the VM':'Requesting Colab hardware';
+        status=colabAssigned?`Billing: ${rate}. Registering the session on the runner.`:'Waiting for Colab. Billing starts on assignment.';
+        if(job?.running)stop=stopJob('Stop request','colab/request/stop','Cancel retries. Any assigned VM keeps billing.');
+      } else if(g.error){
+        title='Colab status unknown';status='Check the CLI connection and refresh Colab before requesting another VM.';
+      } else if(colabAssigned){
+        const colabTrain=training && t.provider!=='runpod';
+        title=colabTrain?(prefActive?`Training ${prefLabel} · Step ${t.simpo_step} of ${t.simpo_total_steps} · ${model.name}`:t.total_steps?`Training · Step ${t.current_step} of ${t.total_steps} · ${model.name}`:`${t.phase||'Starting training'} · ${model.name}`):`Colab ready · ${device||'VM'}`;
+        status=colabTrain?`Billing: ${rate} · ${g.balance==null?'Balance unavailable':g.balance.toFixed(1)+' CU balance'}.`:job?.exit===0 && job.endpoint===g.sessions?.[0]?.endpoint?`Use session kiln-g4 with the Colab CLI on the runner. Billing: ${rate}.`:job?.exit && job.endpoint?'Connection failed. The VM is still billing. Check the request log.':`Billing: ${rate}. Release the VM when finished.`;
+        if(trainable && !training && d.exported_count && !q?.busy)next=nav('Set up training','train');
+      } else if(q?.stage==='failed'){
+        title='Model launch failed';status='No VM reported. Check ColabLLM on the runner before retrying.';
+      } else if(job?.exit){
+        title=[-15,130].includes(job.exit)?'Request stopped':'Request failed';
+        status='No VM reported. Review the last request below or choose different hardware.';
+      } else if(demo){
+        title='Replay a GPU request';status='Watch the recorded automatic search. No billing.';
+        next=action('Replay request',()=>confirmAction('Replay GPU request','Replay the recorded automatic search. No GPU will be allocated.','No billing.','colab/request'));
+      } else if(deviceId.startsWith('V')){
+        title='Request a Colab TPU';
+      }
     }
   } else if (step==='harvest') {
     title=harvesting?'Finding bugs':`${h.total} verified bugs`;
@@ -1902,50 +2615,65 @@ function render() {
     next=d.exported_count>=c.passed_runs && d.exported_count?nav('Review training','train'):c.passed_runs?action('Pack lessons',()=>request('pack')):nav('Record solutions','collect');
     show('export',d.exported_count && d.exported_count>=c.passed_runs);
   } else if(step==='train') {
-    const cost=assigned?`${demo?'Recorded rate':'Billing'}: ${rate}`:'No active VM reported';
     if(training) {
-      title=`Training ${model.name}`;status=`${d.exported_count} lessons · ${cost} · ${g.balance==null?'Balance unavailable':g.balance.toFixed(1)+' CU balance'}`;
-      stop=stopJob('Stop training','train/stop','Stop the training controller. Terminate the VM separately to stop billing.');
-    } else if(g.error && !assigned) {
-      title='Could not check Colab';status='Check the Colab CLI connection, then retry before requesting a GPU.';
+      title=`Training ${model.name}${prefActive?` · ${prefLabel}`:''}`;
+      if(t.provider==='runpod'){
+        const pod=rpPods.find(p=>p.id===t.pod_id)||rpPods[0];
+        const podRate=pod?.cost_per_hour!=null?usdRate(pod.cost_per_hour):t.cost_per_hour_usd!=null?usdRate(t.cost_per_hour_usd):'RunPod';
+        const loc=pod?[pod.cloud,pod.datacenter].filter(Boolean).join(' · '):'RunPod';
+        status=`${t.run_title||d.exported_count+' lessons'} · RunPod ${loc} · ${podRate}${rp.balance_usd!=null?` · $${rp.balance_usd.toFixed(2)} balance`:''}`;
+        if(t.external && !managed.runpod_train?.running && !demo)status+=' · External CLI run. Manage it in its original session.';
+        else stop=stopJob('Stop training','train/stop','Stop the RunPod training controller. Terminate the pod separately to stop billing.');
+      } else {
+        const cost=colabAssigned?`${demo?'Recorded rate':'Billing'}: ${rate}`:'No active VM reported';
+        status=`${t.run_title||d.exported_count+' lessons'} · ${cost} · ${g.balance==null?'Balance unavailable':g.balance.toFixed(1)+' CU balance'}`;
+        if(t.external && !managed.g4_train?.running && !demo)status+=' · External CLI run. Manage it in its original session.';
+        else stop=stopJob('Stop training','train/stop','Stop the training controller. Terminate the VM separately to stop billing.');
+      }
     } else {
+      syncTrainTargets();
+      const tgt=selectedTarget();
+      const cost=tgt?`${tgt.desc} · ${tgt.rate}`:'No active training GPU reported';
       const failed=t.status==='error';
       title=failed?'Training failed':'Set up training';
       status=failed?`Check the training log below before retrying. ${cost}.`:
         !d.exported_count?`Pack lessons before training. ${cost}.`:
-        assigned && (!trainable || q?.busy)?`${cost}. This session isn’t available for training.`:
-        assigned?`${cost}. ${d.exported_count} lessons packed. Choose a student to start training.`:
-        `${d.exported_count} lessons packed. ${missing.gpu?'Finish Colab setup.':'Request a GPU to start a new run.'}`;
+        tgt?`${cost}. ${d.exported_count} lessons packed. Choose a student to start training.`:
+        `${d.exported_count} lessons packed. Provision a RunPod pod or Colab GPU to start a new run.`;
       if(!d.exported_count)next=nav('Review dataset','pack');
-      else if(!assigned && !gpu && !serving)next=action('Choose training GPU',()=>{deviceId='WATERFALL';runModel=false;selectStep('compute');});
+      else if(!trainable && !gpu && !serving)next=action('Choose training GPU',()=>{selectStep('compute');});
     }
   } else {
     title='Compare runs';
     status=state.exam.leaderboard.length?'Select two recorded runs. Scores are not linked to the latest adapter.':'No complete exam yet. Apply an adapter, then run the external evaluation.';
   }
+  const tgt=selectedTarget();
+  const trainMissingKey=tgt?.backend==='runpod'?($('t-base').value+'_trainer'):$('t-base').value;
   const blocked=step==='harvest' && !h.total && missing.harvest ||
     step==='collect' && !c.passed_runs && missing.collect ||
     step==='pack' && c.passed_runs>d.exported_count && missing.pack ||
-    step==='train' && !running && missing[assigned?$('t-base').value:'gpu'];
+    step==='train' && !running && (tgt?missing[trainMissingKey]:(!rp.configured && missing.gpu));
   show('try-demo',blocked && !stop);
   if (blocked) next=null;
-  text('phase',step==='compute'?`Colab compute${demo?' · Replay':''}`:step==='exam'?`swe26 / ${state.exam.core_tasks.length} held-out bugs`:`0${stages.indexOf(step)+1} / ${stageNames[stages.indexOf(step)]}${demo?' · Replay':''}${demo?.paused && running?' paused':''}`);
+  text('phase',step==='compute'?`GPU compute · ${computeProvider==='runpod'?'RunPod':'Google Colab'}${demo?' · Replay':''}`:step==='exam'?`swe26 / ${state.exam.core_tasks.length} held-out bugs`:`0${stages.indexOf(step)+1} / ${stageNames[stages.indexOf(step)]}${demo?' · Replay':''}${demo?.paused && running?' paused':''}`);
   text('title',title);text('status',status);
   for(const [id,spec] of [['new-job',newJob],['next',next],['stop',stop]]){show(id,spec);if(spec){text(id,spec[0]);$(id).onclick=spec[1];}}
   show('pause',demo && running && step===active);text('pause',demo?.paused?'Resume replay':'Pause replay');
-  show('follow',active && active!=='compute' && active!==step);$('follow').onclick=()=>selectStep(active);
+  const onComputeWithTrainBtn=step==='compute' && ((computeProvider==='runpod' && training && t.provider==='runpod') || (computeProvider==='colab' && training && t.provider!=='runpod'));
+  show('follow',active && active!=='compute' && active!==step && !onComputeWithTrainBtn);$('follow').onclick=()=>selectStep(active);
   text('follow',training?'View training':collecting?'View workers':'View harvest');
-  show('progress',training && step==='train' && t.total_steps);
-  if(t.total_steps) {
-    $('progress').setAttribute('aria-valuemax',t.total_steps);
-    $('progress').setAttribute('aria-valuenow',t.current_step);
-    $('progress').firstElementChild.style.width=Math.min(100,100*t.current_step/t.total_steps)+'%';
+  const pNow=prefActive?t.simpo_step:t.total_steps?t.current_step:t.progress_pct;
+  const pTot=prefActive?t.simpo_total_steps:t.total_steps?t.total_steps:(t.progress_pct!=null?100:0);
+  show('progress',training && step==='train' && pTot);
+  if(pTot) {
+    $('progress').setAttribute('aria-valuemax',pTot);
+    $('progress').setAttribute('aria-valuenow',Math.round(pNow||0));
+    $('progress').firstElementChild.style.width=Math.min(100,100*(pNow||0)/pTot)+'%';
   }
-  const needs=step==='train'?[...(missing.gpu||[]),...(missing[$('t-base').value]||[])]:missing[step==='compute'?'gpu':step]||[];
-  show('setup',needs.length);text('missing',`Setup required for ${step==='compute'?'Colab':stageNames[stages.indexOf(step)]}: ${needs.join(', ')}.`);
-  const blocker=!d.exported_count?'Dataset required.':q?.busy?'Finish the ColabLLM session before training.':gpu?'Waiting for the request to finish.':!assigned?'No GPU connected.':
-    !trainable?'Training needs one G4, H100 or A100 High-RAM VM.':
-    missing[$('t-base').value]?'Install the missing training tools above.':'';
+  const needs=step==='train'?(tgt?.backend==='runpod'?[...(missing.runpod||[]),...(missing[trainMissingKey]||[])]:[...(missing.gpu||[]),...(missing[$('t-base').value]||[])]):step==='compute'?(computeProvider==='runpod'?(missing.runpod||[]):(missing.gpu||[])):missing[step]||[];
+  show('setup',needs.length);text('missing',`Setup required for ${step==='compute'?(computeProvider==='runpod'?'RunPod':'Colab'):stageNames[stages.indexOf(step)]}: ${needs.join(', ')}.`);
+  const blocker=!d.exported_count?'Dataset required.':(tgt?.backend==='colab' && q?.busy)?'Finish the ColabLLM session before training.':gpu?'Waiting for the GPU request to finish.':!trainable?'No trainable GPU connected (launch a RunPod pod or Colab G4/H100/A100 High-RAM VM).':
+    (tgt?.backend==='runpod'?(missing[trainMissingKey]||missing.runpod):missing[$('t-base').value])?'Install the missing training tools above.':'';
   text('train-blocker',blocker);
   for (const key of ['harvest','collect','train']) {
     $(key+'-form').querySelector('button:not([type=button])').disabled=!!({harvest:missing.harvest||harvesting,collect:missing.collect||collecting,train:running||blocker||stale})[key];
@@ -1972,6 +2700,8 @@ async function refresh(force=false) {
     if(!demo)text('mode','Local console');
     if(first) {
       $('wd-en').checked=state.colab.watchdog_enabled;$('wd-min').value=state.colab.idle_timeout_min;
+      const rp0=rpState();
+      $('rp-wd-en').checked=rp0.watchdog_enabled;$('rp-wd-min').value=rp0.idle_timeout_min;
       route();
     } else render();
   } catch(e) {
@@ -1983,9 +2713,10 @@ async function refresh(force=false) {
     text('connection','Runner disconnected');
     $('gpu-action').disabled=true;
     $('request').disabled=true;
+    $('rp-request').disabled=true;
     $('train-form').querySelector('button:not([type=button])').disabled=true;
     text('job-state','Status unknown');
-    text('resource-state','Colab status unknown');
+    text('resource-state','GPU status unknown');
     text('resource-cost','Last reading unavailable');
     text('problem',state?'Connection lost. Readings are stale. Retrying…':'Unable to reach KILN. Check the local server.');
     show('error',true);

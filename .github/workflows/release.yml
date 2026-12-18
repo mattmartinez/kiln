@@ -21,7 +21,7 @@ jobs:
           node-version: "22"
       - name: Verify syntax
         run: |
-          python3 -m py_compile server.py request_gpu.py
+          python3 -m py_compile server.py request_gpu.py runpod_gpu.py
           node --check docs/demo-shim.js
           node --check docs/demo-data.js
           python3 demo.py --check
@@ -30,7 +30,7 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           PKG="kiln-${TAG}"
           mkdir -p "dist/${PKG}"
-          cp server.py request_gpu.py demo.py index.html README.md LICENSE CHANGELOG.md VERSION "dist/${PKG}/"
+          cp server.py request_gpu.py runpod_gpu.py demo.py index.html README.md LICENSE CHANGELOG.md VERSION "dist/${PKG}/"
           cp -r docs "dist/${PKG}/docs"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
           (cd dist && zip -rq "${PKG}.zip" "${PKG}")

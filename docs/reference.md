@@ -1,6 +1,6 @@
 # KILN reference
 
-This page lists CLI flags, external prerequisites, environment variables, supported hardware, HTTP routes, URL fragments, log contracts, and repository files. Every value reflects `server.py`, `request_gpu.py`, `demo.py`, and `index.html`.
+This page lists CLI flags, external prerequisites, environment variables, supported hardware, HTTP routes, URL fragments, log contracts, and repository files. Every value reflects `server.py`, `runpod_gpu.py`, `request_gpu.py`, `demo.py`, and `index.html`.
 
 ## Server CLI flags
 
@@ -19,6 +19,13 @@ python3 server.py --host 127.0.0.1 --port 3030
 
 KILN checks for external tools at startup and on every `/api/state` call. Missing files disable only the dependent operations.
 
+### Standalone RunPod compute
+
+| Operation | Required files and services |
+| --- | --- |
+| Provision and manage RunPod Pods | RunPod REST API v2 key (`KILN_RUNPOD_API_KEY`, `RUNPOD_API_KEY`, key file, or `~/.local/state/kiln/runpod-api-key`) plus `ssh`, `scp`, and `ssh-keygen` on `PATH`. |
+| Track prepaid balance and pod telemetry | Included via RunPod REST API v2 (`GET /v2/billing/balance`, `GET /v2/pods`, `GET /v2/pods/{id}`). |
+
 ### Standalone Colab compute
 
 | Operation | Required files and services |
@@ -34,22 +41,27 @@ KILN checks for external tools at startup and on every `/api/state` call. Missin
 | 01 Find bugs | `KILN_TRAIN_DIR/harvest.py`, GitHub access, and local build toolchains for target repositories. |
 | 02 Record | `KILN_TRAIN_DIR/collect.py`, a teacher API account, and the offline sandbox environment. |
 | 03 Pack | `KILN_TRAIN_DIR/export_sft.py`, `KILN_TRAIN_DIR/train_results.jsonl`, and `KILN_SWE26_DIR/manifest.json`. |
-| 04 Train | `KILN_TRAIN_DIR/train_lora.py` for Qwen4 or `KILN_TRAIN_DIR/train_lora_inkling.py` for Inkling, `KILN_COLAB_BIN`, a packed JSONL dataset, and the Colab compute tools. |
+| 04 Train | `KILN_TRAIN_DIR/train_lora.py` for Qwen4 or `KILN_TRAIN_DIR/train_lora_inkling.py` for Inkling, a packed JSONL dataset, and either RunPod compute tools or Colab compute tools. |
 | 05 Compare | Downloaded adapters in `KILN_STATE_DIR/adapters` and evaluation records in `KILN_SWE26_DIR/results.jsonl`. |
 
 ## Environment variables
 
-All paths expand `~` when noted in `server.py`.
+All paths expand `~` when noted in `server.py` and `runpod_gpu.py`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `KILN_RUNPOD_API_KEY` | Empty string | RunPod REST API v2 Bearer token (checked first). |
+| `RUNPOD_API_KEY` | Empty string | Fallback RunPod REST API v2 Bearer token. |
+| `KILN_RUNPOD_KEY_FILE` | Empty string | Path to a file containing the RunPod API key. |
+| `RUNPOD_API_KEY_FILE` | Empty string | Fallback path to a file containing the RunPod API key. |
+| `KILN_RUNPOD_SSH_KEY` | Auto-detected | Private SSH key path for RunPod direct SSH (falls back to `~/.local/state/kiln/id_ed25519` or `~/.ssh/id_ed25519`). |
 | `KILN_BENCH_DIR` | `~/bench` | Root directory for `swe26` and `swe26-train`. |
 | `KILN_SWE26_DIR` | `$KILN_BENCH_DIR/swe26` | Held-out evaluation manifest and `results.jsonl`. |
 | `KILN_TRAIN_DIR` | `$KILN_BENCH_DIR/swe26-train` | Directory holding `harvest.py`, `collect.py`, `export_sft.py`, and `train_lora*.py`. |
 | `KILN_COLAB_SCRIPTS` | `~/ColabLLM/scripts` | Directory holding `colab_ccu.py`, `colab_vm.py`, and `restore.py`. |
 | `KILN_COLAB_BIN` | `~/.local/bin/colab` | Path to the `google-colab-cli` executable. |
 | `KILN_COLAB_PY` | `~/.local/share/uv/tools/google-colab-cli/bin/python` | Python executable with `colab_cli` installed. |
-| `KILN_STATE_DIR` | `~/.local/state/kiln` | Directory for downloaded adapters, managed process logs, `idle-settings.json`, and `last-training.json`. |
+| `KILN_STATE_DIR` | `~/.local/state/kiln` | Directory for adapters, logs, `runpod-api-key` (`0600`), `idle-settings.json`, and `last-training.json`. |
 | `KILN_EXTERNAL_LOG_GLOB` | Empty string | Optional glob pattern for tailing externally launched task logs. |
 | `SWE26_TRAIN_OUT_ROOT` | `~/.local/state/llm-eval/swe26-train` | Root directory scanned for active collector worker `stdout.jsonl` files. |
 | `SWE26_OUT_ROOT` | `~/.local/state/llm-eval/swe26` | Root directory for held-out evaluation logs. |
@@ -57,9 +69,23 @@ All paths expand `~` when noted in `server.py`.
 | `KILN_MODEL_FILTER` | `kimi-k3.1-pro` | Default `--model-filter` value passed to `export_sft.py`. |
 | `KILN_TEACHER_TAG` | `fable52` if `fable` appears in `KILN_SFT_JSONL`, else `kimi31` | Prefix tag used when naming downloaded adapter directories. |
 
+## Supported RunPod GPUs
+
+`RUNPOD_GPUS` in `runpod_gpu.py` defines the selectable RunPod Pod tiers. The default container image is `runpod/pytorch:3.1.0-cu1281-torch2121-ubuntu2404` on `SECURE` cloud.
+
+| GPU ID | VRAM | Min host RAM | Training eligible |
+| --- | --- | --- | --- |
+| `NVIDIA RTX PRO 6000 Blackwell Server Edition` | 96 GB | 96 GB | Yes |
+| `NVIDIA RTX PRO 6000 Blackwell Workstation Edition` | 96 GB | 96 GB | Yes |
+| `NVIDIA A100-SXM4-80GB` | 80 GB | 96 GB | Yes |
+| `NVIDIA H100 80GB HBM3` | 80 GB | 96 GB | Yes |
+| `NVIDIA H100 NVL` | 94 GB | 96 GB | Yes |
+
+When you choose `AUTO`, `runpod_gpu.py` tries the listed GPUs in order inside the chosen cloud (`SECURE` or `COMMUNITY`).
+
 ## Supported Colab devices
 
-`DEVICES` and `TRAIN_DEVICES` in `server.py` define the selectable hardware targets.
+`DEVICES` and `TRAIN_DEVICES` in `server.py` define the selectable Colab hardware targets.
 
 | Device key | Memory | Training eligible |
 | --- | --- | --- |
@@ -90,8 +116,8 @@ Billable endpoints require `"confirm_billing": true` in the JSON body. Terminati
 | Method and path | Query parameters | Response |
 | --- | --- | --- |
 | `GET /` and `GET /index.html` | None | Serves `index.html` with `Cache-Control: no-store`. |
-| `GET /api/state` | `force_colab=1` refreshes Colab assignments immediately | Full JSON snapshot of tools, local rig, Colab state, compute catalog, all five stages, and managed jobs. |
-| `GET /api/logs` | `source` log identifier | Up to 90 recent formatted log events for the selected source. |
+| `GET /api/state` | `force_colab=1` refreshes RunPod and Colab immediately | Full JSON snapshot of tools, local rig, RunPod state, Colab state, compute catalog, all five stages, lesson filmstrip, and managed jobs. |
+| `GET /api/logs` | `source` (`runpod_vm`, `runpod_train`, `colab_vm`, `colabllm`, `g4_train`, `harvest`, `collect_batch`, `collect_proxy`, or `worker:<task>`) | Up to 90 recent formatted and redacted log events for the selected source. |
 | `GET /api/trace/<task_id>` | Optional `run` and `model` | Full message list and metadata for one packed lesson or recorded teacher attempt. |
 | `GET /api/stream` | `source` log identifier | Server-Sent Events stream emitting up to 70 recent log events on change. |
 
@@ -99,6 +125,11 @@ Billable endpoints require `"confirm_billing": true` in the JSON body. Terminati
 
 | Method and path | Required confirmation | Action |
 | --- | --- | --- |
+| `POST /api/runpod/key` | None | Saves a RunPod API key to `KILN_STATE_DIR/runpod-api-key` (`0600`) or clears it when `clear: true`. |
+| `POST /api/runpod/request` | `confirm_billing: true` | Launches `runpod_gpu.py request` for one GPU or `AUTO` waterfall with `cloud`, `stop_hours`, `min_ram`, `volume_gb`, and `disk_gb`. |
+| `POST /api/runpod/request/stop` | None | Stops provisioning retries without terminating a pod that RunPod already created. |
+| `POST /api/runpod/watchdog` | None | Updates RunPod `watchdog_enabled` and `idle_timeout_min` (1 to 240 minutes) and persists `idle-settings.json`. |
+| `POST /api/runpod/terminate` | `confirm_terminate: true` | Terminates one `pod_id` or all active RunPod pods via `DELETE /v2/pods/{id}`. |
 | `POST /api/harvest/start` | None | Launches `harvest.py` with `per_repo`, `min_lines`, `workers`, and `since`. |
 | `POST /api/harvest/stop` | None | Terminates the managed harvest process group. |
 | `POST /api/collect/start` | `confirm_billing: true` | Launches `collect.py` with `model`, `run`, `workers`, and `max_total_usd`. |
@@ -108,10 +139,10 @@ Billable endpoints require `"confirm_billing": true` in the JSON body. Terminati
 | `POST /api/colab/request/stop` | None | Stops retry attempts without releasing an already assigned VM. |
 | `POST /api/colab/model` | `confirm_billing: true` | Selects and launches a compatible ColabLLM model recipe on a new or attached VM. |
 | `POST /api/colab/model/stop` | `confirm_terminate: true` | Stops the active ColabLLM model and requests VM release. |
-| `POST /api/colab/watchdog` | None | Updates `watchdog_enabled` and `idle_timeout_min` between 1 and 240 minutes, then saves `idle-settings.json`. |
+| `POST /api/colab/watchdog` | None | Updates Colab `watchdog_enabled` and `idle_timeout_min` (1 to 240 minutes) and saves `idle-settings.json`. |
 | `POST /api/colab/terminate` | `confirm_terminate: true` | Terminates one `endpoint` or unassigns all Colab VMs on the account. |
-| `POST /api/train/start` | `confirm_billing: true` | Starts BF16 LoRA training on the assigned VM. `auto_stop` defaults to `false`. |
-| `POST /api/train/stop` | None | Terminates the local training controller process group without releasing the VM. |
+| `POST /api/train/start` | `confirm_billing: true` | Starts BF16 LoRA training on `backend: "runpod"` (with `pod_id`) or `"colab"`. `auto_stop` defaults to `false`. |
+| `POST /api/train/stop` | None | Terminates the local training controller process group without stopping the pod or VM. |
 
 ## URL fragments
 
@@ -120,7 +151,8 @@ Use hash parameters in both the local console and the public demo to open a spec
 | Fragment | Example | Effect |
 | --- | --- | --- |
 | `step` | `#step=compute` | Opens `compute`, `harvest`, `collect`, `pack`, `train`, or `exam`. |
-| `model` | `#model=inkling&step=train` | In the public demo, loads `qwen4`, `inkling`, `waterfall`, or `done`. |
+| `provider` | `#step=compute&provider=runpod` | Selects `runpod` or `colab` inside **00 GPU compute**. |
+| `model` | `#model=runpod&step=compute` | In the public demo, loads `runpod`, `qwen4`, `inkling`, `waterfall`, or `done`. |
 | `trace` | `#trace=train_go_caddy_8227` | Opens the lesson inspector dialog for the given task ID. |
 
 ## Teacher log format
@@ -136,7 +168,8 @@ Step 2 detects the active teacher model automatically from each worker's `stdout
 
 | Path | Role |
 | --- | --- |
-| `server.py` | Pure stdlib `ThreadingHTTPServer`, Colab probe cache, idle VM watchdog, and JSON API. |
+| `server.py` | Pure stdlib `ThreadingHTTPServer`, RunPod and Colab caches, idle watchdogs, lesson filmstrip extractor, and JSON API. |
+| `runpod_gpu.py` | Pure stdlib RunPod REST API v2 client, direct-SSH pod provisioner, training runner, and pod terminator. |
 | `request_gpu.py` | Runs `colab_vm.py request` and binds the returned endpoint to session `kiln-g4` via `restore.py`. |
 | `index.html` | Single-file web UI for the local console. |
 | `demo.py` | Copies `index.html` into `docs/index.html`, injects the replay scripts, checks `VERSION` sync, and scans `docs/` for private text. |
@@ -153,7 +186,8 @@ After you edit `index.html`, rebuild `docs/index.html` and run the verification 
 ```bash
 python3 demo.py
 python3 demo.py --check
-python3 -m py_compile server.py request_gpu.py demo.py
+python3 scripts/check-unicode.py
+python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py
 node --check docs/demo-shim.js
 node --check docs/demo-data.js
 ```

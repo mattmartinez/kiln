@@ -1,10 +1,10 @@
 # Run the optional LoRA training pipeline
 
-Use the five pipeline stages in KILN to turn verified open-source bug fixes into a trained LoRA adapter and compare benchmark scores. Skip this guide if you only use KILN for standalone Google Colab compute.
+Use the five pipeline stages in KILN to turn verified open-source bug fixes into a trained LoRA adapter and compare benchmark scores. Skip this guide if you only use KILN for standalone RunPod or Google Colab compute.
 
 ## Prerequisites
 
-Install the standalone Colab compute prerequisites in [Request and manage Google Colab GPUs and TPUs](colab-compute.md), plus the external pipeline scripts under `~/bench` or `KILN_BENCH_DIR`. See [Reference](reference.md) for the exact file paths required by each stage.
+Install either the RunPod prerequisites in [Request and manage RunPod GPU pods](runpod-compute.md) or the Colab prerequisites in [Request and manage Google Colab GPUs and TPUs](colab-compute.md), plus the external pipeline scripts under `~/bench` or `KILN_BENCH_DIR`. See [Reference](reference.md) for the exact file paths required by each stage.
 
 If a stage lacks a required script, KILN displays a setup notice above the workspace and disables the launch button for that stage.
 
@@ -22,7 +22,7 @@ To browse collected bugs, type in the search box or click a language or reposito
 
 ## Record teacher traces
 
-Record runs an external teacher model inside an offline sandbox on unattempted bugs. Only solutions that pass both existing tests and hidden regression tests become training lessons. API calls can incur provider charges even when no Colab VM is running.
+Record runs an external teacher model inside an offline sandbox on unattempted bugs. Only solutions that pass both existing tests and hidden regression tests become training lessons. API calls can incur provider charges even when no GPU is running.
 
 1. Click **02 Record** in the left rail.
 2. Open **New collection batch**.
@@ -42,25 +42,28 @@ Pack exports verified passing trajectories into a clean JSONL training file and 
 3. Click any lesson row to open the trace inspector.
 4. Confirm that assistant turns are marked as trained and that bug descriptions and tool outputs are marked as context only.
 
-## Train a LoRA adapter on Colab
+## Train a LoRA adapter on RunPod or Colab
 
-Training requires a packed JSONL dataset and one assigned G4, H100, or A100 High-RAM VM.
+Training requires a packed JSONL dataset and either one running RunPod GPU pod or one assigned Colab G4, H100, or A100 High-RAM VM.
 
-1. If no qualifying GPU is assigned, click **Choose training GPU** or **Request GPU** to provision a G4, H100, or A100 High-RAM session.
+1. If no qualifying GPU is connected, click **Choose training GPU** or **Manage GPU** to launch a RunPod pod or Colab VM.
 2. Click **04 Train** in the left rail.
 3. Select a **Student model** from the menu. Choosing a student resets the parameters below to tested defaults for that model.
-4. Review the open **Training parameters and automatic shutdown** section:
+4. Select a connected RunPod pod or Colab VM from **Compute target**.
+5. Review the open **Training parameters and automatic shutdown** section:
    - **Epochs** sets how many full passes the trainer makes through all packed lessons.
    - **Gradient accumulation** sets how many training chunks the trainer averages before each weight update.
    - **Training window** sets the maximum token chunk processed at once during training to prevent out-of-memory errors. Longer lessons split into overlapping chunks instead of dropping tokens. For Qwen4 on 80 GB GPUs, use `8192`.
    - **Learning rate** sets the weight update step size and displays the plain decimal next to scientific notation.
-   - **Stop VM when finished** defaults to unchecked so you can train a second student on the same VM. The 10-minute idle shutdown timer still guards against forgotten VMs. Check it to release the VM right after KILN downloads the finished adapter.
-5. If you want to restore the selected student's defaults, click **Reset defaults**.
-6. Click **Start training**, then click **Confirm**.
+   - **Stop VM or terminate pod when finished** defaults to unchecked so you can train a second student on the same GPU. The 10-minute idle shutdown timer still guards against forgotten sessions. Check it to stop or terminate the GPU right after KILN downloads the finished adapter.
+6. If you want to restore the selected student's defaults, click **Reset defaults**.
+7. Click **Start training**, then click **Confirm**.
 
-During training, watch the live telemetry strip, SVG loss chart, and event log. Click any `MICRO` row or the **Latest lesson** link to inspect the teacher trace for that example.
+When training on RunPod, `runpod_gpu.py` uninstalls pre-installed `kernels` and enforces `use_kernels=False` via `/workspace/.kiln_py/sitecustomize.py` so `model.train()` avoids unnecessary Hugging Face API calls on shared pod IPs.
 
-**Warning.** Clicking **Stop training** stops the local controller script and does not release the Colab VM. Release the VM in **00 Colab compute** to stop billing.
+During training, **04 Train** shows the live telemetry strip, Stage 1 SFT and Stage 2 DPO or SimPO progress, SVG loss chart, newest-first inline training log, and a three-frame lesson filmstrip (failing test, teacher patch, passing test) when evidence is present. KILN also detects external CLI runs streaming to `KILN_STATE_DIR/logs/g4-train.log` or `KILN_STATE_DIR/logs/runpod*-train.log`. Click any `MICRO` row, the **Latest lesson** link, or the filmstrip lesson title to inspect the teacher trace.
+
+**Warning.** Clicking **Stop training** stops only the local controller script and does not terminate a RunPod pod or release a Colab VM. Terminate the pod or release the VM in **00 GPU compute** to stop billing.
 
 ## Compare exam runs
 

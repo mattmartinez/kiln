@@ -9,7 +9,7 @@ DOCS = ROOT / 'docs'
 PRIVATE = re.compile(
     r'/(?:home|Users)/[^/\s\\"<>]+|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b'
     r'|\b(?:[\w-]+\.)+(?:lan|local|internal|home|corp)\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b'
-    r'|\b(?:gh[pousr]_|github_pat_|hf_|sk-ant-|sk-or-|sk-|AIza)[\w-]{8,}|BEGIN (?:[A-Z]+ )*PRIVATE KEY', re.I)
+    r'|\b(?:gh[pousr]_|github_pat_|hf_|sk-ant-|sk-or-|sk-|AIza|rpa_)[\w-]{8,}|BEGIN (?:[A-Z]+ )*PRIVATE KEY', re.I)
 
 
 def main():
