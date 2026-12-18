@@ -479,10 +479,12 @@ def _apply_train_line(metrics: dict, line: str) -> None:
         step_n, step_tot = int(mm.group(4)), int(mm.group(5))
         metrics["stage"] = "sft"
         metrics["phase"] = "Training LoRA (SFT)"
-        metrics["phase_detail"] = f"Step {step_n}/{step_tot} · micro {mm.group(3)}"
+        metrics["phase_detail"] = f"Step {step_n}/{step_tot}"
         metrics["phase_eta"] = None
         if step_tot:
             metrics["progress_pct"] = round(100.0 * max(0, step_n - 1) / step_tot, 1)
+        metrics["current_epoch"] = int(mm.group(1))
+        metrics["total_epochs"] = int(mm.group(2))
         metrics["current_micro"] = mm.group(3)
         metrics["current_step"] = step_n
         metrics["total_steps"] = step_tot
@@ -512,10 +514,12 @@ def _apply_train_line(metrics: dict, line: str) -> None:
         }
         metrics["points"].append(pt)
         metrics["vram_peak_gb"] = max(metrics["vram_peak_gb"], pt["vram_gb"])
+        metrics["current_epoch"] = pt["epoch"]
+        metrics["total_epochs"] = pt["total_epochs"]
         metrics["current_step"] = pt["step"]
         metrics["total_steps"] = pt["total_steps"]
         metrics["phase"] = "Training LoRA (SFT)"
-        metrics["phase_detail"] = f"Step {pt['step']}/{pt['total_steps']} · ep {pt['epoch']}/{pt['total_epochs']}"
+        metrics["phase_detail"] = f"Step {pt['step']}/{pt['total_steps']}"
         metrics["phase_eta"] = None
         if pt["total_steps"]:
             metrics["progress_pct"] = round(100.0 * pt["step"] / pt["total_steps"], 1)

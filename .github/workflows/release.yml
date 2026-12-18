@@ -30,8 +30,8 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           PKG="kiln-${TAG}"
           mkdir -p "dist/${PKG}"
-          cp server.py request_gpu.py runpod_gpu.py demo.py index.html README.md LICENSE CHANGELOG.md VERSION "dist/${PKG}/"
-          cp -r docs "dist/${PKG}/docs"
+          cp server.py request_gpu.py runpod_gpu.py demo.py index.html README.md DESIGN.md AGENTS.md LICENSE CHANGELOG.md VERSION "dist/${PKG}/"
+          cp -r docs skills scripts "dist/${PKG}/"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
           (cd dist && zip -rq "${PKG}.zip" "${PKG}")
           (cd dist && sha256sum "${PKG}.tar.gz" "${PKG}.zip" > SHA256SUMS.txt)

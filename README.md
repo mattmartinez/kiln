@@ -15,7 +15,7 @@ KILN runs as a pure Python standard library server on `http://127.0.0.1:3030/` a
 
 Try the [live interactive demo](https://mattmartinez.github.io/kiln/) in your browser with zero setup and zero billing. It replays [live RunPod Blackwell jobs](https://mattmartinez.github.io/kiln/#model=runpod&step=compute&provider=runpod), Google Colab waterfall requests, Qwen4-35B-A3B and Inkling-2-Mini training runs, and clickable teacher traces.
 
-![KILN live training replay showing progress, SVG loss curve, GPU readings, and newest-first training log](docs/preview.png)
+![KILN live training replay showing progress, SVG loss curve, GPU readings, and newest-first training log](docs/preview-train.png)
 
 ## Quick start
 
@@ -39,8 +39,8 @@ or optional LoRA pipeline tools are already configured, start KILN on
 Download the tarball or zip archive from [GitHub Releases](https://github.com/mattmartinez/kiln/releases/latest), then extract and start the server:
 
 ```bash
-tar -xzf kiln-v0.3.0.tar.gz
-cd kiln-v0.3.0
+tar -xzf kiln-v0.3.1.tar.gz
+cd kiln-v0.3.1
 python3 server.py --host 127.0.0.1 --port 3030
 ```
 

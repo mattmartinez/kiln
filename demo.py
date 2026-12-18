@@ -10,6 +10,9 @@ PRIVATE = re.compile(
     r'/(?:home|Users)/[^/\s\\"<>]+|\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b'
     r'|\b(?:[\w-]+\.)+(?:lan|local|internal|home|corp)\b|\b(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2,3}\b'
     r'|\b(?:gh[pousr]_|github_pat_|hf_|sk-ant-|sk-or-|sk-|AIza|rpa_)[\w-]{8,}|BEGIN (?:[A-Z]+ )*PRIVATE KEY', re.I)
+SSH_HOST_IP = re.compile(r'ssh\s+\w+@(\d{1,3}(?:\.\d{1,3}){3})\b')
+POD_ID_REF = re.compile(r'\bpod_id=(?!demo)[a-z0-9]{10,20}\b')
+DOC_IPS = ('127.0.0.1', '0.0.0.0', '192.0.2.', '198.51.100.', '203.0.113.')
 
 
 def main():
@@ -44,6 +47,12 @@ def main():
         match = PRIVATE.search(text)
         if match:
             raise SystemExit(f'Possible private data in {path.name} at offset {match.start()}')
+        for ip_match in SSH_HOST_IP.finditer(text):
+            if not ip_match.group(1).startswith(DOC_IPS):
+                raise SystemExit(f'Non-documentation SSH IP in {path.name}: {ip_match.group(1)}')
+        pod_match = POD_ID_REF.search(text)
+        if pod_match:
+            raise SystemExit(f'Possible live pod ID in {path.name}: {pod_match.group(0)}')
     print('Demo synchronized; public text scan passed.')
 
 

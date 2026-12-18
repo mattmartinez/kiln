@@ -38,7 +38,7 @@ On desktop screens, use the Azimuth console layout. Put a narrow command rail on
 
 Place a real lesson below the controls as a three-frame strip with the failing test, the teacher patch, and the passing test. Show one short test name and the changed lines rather than a wall of terminal output. Label failure and success in words as well as red and green. Stack frames in the same order on narrow screens, and omit the strip when evidence is missing.
 
-For shared images, use only a reviewed public lesson from the demo dataset. Leave out buttons, local file paths, pod IDs, SSH hosts, session IDs, account balances, and private spend. Label student results separately from teacher runs, because a teacher fix does not prove student performance without a held-out evaluation.
+For shared social cards (`docs/preview.png` at `1200x630` and Step 5 **Copy results**), use only reviewed public data from the demo dataset. Leave out buttons, local file paths, pod IDs, SSH hosts, session IDs, account balances, and private spend. For documentation walkthrough screenshots in `README.md`, capture only the zero-billing public replay in `docs/index.html` with masked IDs and synthetic demo values, never live account balances or real endpoints. Label student results separately from teacher runs, because a teacher fix does not prove student performance without a held-out evaluation.
 
 Verify every layout change against the previous working screen. A reader should identify every active job and see whether RunPod or Colab is billing at a glance. They should also reach GPU controls from **05 Compare** without opening settings, scrolling through history, or memorizing numbers from another view.
 

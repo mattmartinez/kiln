@@ -2,6 +2,16 @@
 
 All notable changes to KILN are listed in this file.
 
+## v0.3.1, 2026-12-17
+
+- Fixed swallowed clicks and lost keyboard focus during live polling and replay by updating RunPod pod cards, Colab session rows, and newest-event strips in place instead of replacing container `innerHTML` on metric ticks.
+- Removed raw pod IDs, SSH hosts, and session endpoints from DOM `data-*` attributes while masked, keying actions by index instead.
+- Eliminated awkward line wraps across the RunPod **Terminate pod** button, revealed direct SSH commands, pod metrics (`NVML mem busy`), `/workspace` disk labels, **Speed / ETA**, and compact account rows.
+- Restricted signal orange `#ff6b1a` to the four roles defined in `DESIGN.md`: the primary action button, active rail or tab and focus indicator, progress bar fills, and the loss chart five-step median line.
+- Made Colab **Release VM** name the active training step and hourly compute unit rate before confirmation, matching RunPod's **Terminate pod** warning.
+- Aligned demo and live metrics across views: epoch updates on `MICRO` lines, RunPod VRAM ceiling reads `96 GB` consistently, **Peak VRAM** matches on **00** and **04**, ETA formatting matches across views, loss captions report window medians (`Median ...` and `Min ...`), the completed demo state shows zero active billing, **Colab model SKUs (44)** is populated on the demo Colab tab, and the **04 Train** filmstrip tracks the active lesson.
+- Replaced `docs/preview.png` with a `1200x630` public OpenGraph card with zero buttons, balances, or IDs, added `docs/preview-train.png` for the README walkthrough, tightened `demo.py` privacy scanning for non-documentation SSH IPs and pod IDs, honored `prefers-reduced-motion` on `.req-progress`, fixed the setup link target, and added `DESIGN.md`, `AGENTS.md`, `skills/`, and `scripts/` to release archives.
+
 ## v0.3.0, 2026-12-17
 
 - Added full **RunPod Pods** compute support (`runpod_gpu.py`, pure Python stdlib over RunPod REST API v2) with Secure and Community Cloud provisioning, PyTorch 2.12.1 and CUDA 12.8.1 default image, server-side `stopAt` failsafes, direct SSH, `kernels` uninstall and `use_kernels=False` during LoRA training, one-click pod termination, and a four-layer RunPod idle watchdog.

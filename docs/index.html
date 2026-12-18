@@ -43,16 +43,19 @@ h1{font-size:clamp(26px,2.7vw,36px);line-height:1.18;letter-spacing:-.055em}
 h2{font-size:17px;letter-spacing:-.03em} h3{font-size:14px}
 p{max-width:70ch;color:var(--muted);text-wrap:pretty}
 strong{color:var(--text)} small,.small{font-size:12px;color:var(--muted)}
-.accent,a{color:var(--ember)} .good{color:var(--green)} .warn{color:var(--warn)}
-.danger,button.danger{color:var(--red)} .muted{color:var(--muted)}
+.accent{color:var(--text);font-weight:700} .loss-legend{color:var(--ember)}
+a{color:var(--text);text-decoration-color:var(--control);text-underline-offset:3px}
+a:hover{color:var(--text);text-decoration-color:var(--text)}
+.good{color:var(--green)} .warn{color:var(--warn)}
+.danger,button.danger{color:var(--red)} .muted{color:var(--muted)} .nowrap{white-space:nowrap}
 .eyebrow,th {
   font-size:11px;line-height:16px;letter-spacing:.1em;font-weight:700;
   text-transform:uppercase;color:var(--quiet)
 }
-.eyebrow.accent{color:var(--ember)}
+.eyebrow.accent{color:var(--muted)}
 .eyebrow.good{color:var(--green)}
 .eyebrow.warn{color:var(--warn)}
-:focus-visible{outline:2px solid #ffb57f;outline-offset:2px}
+:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
 .skip{position:fixed;inset:8px auto auto 8px;background:var(--card);padding:12px;transform:translateY(-160%);z-index:4}
 .skip:focus{transform:none}
 button,select,input,.action {
@@ -61,17 +64,19 @@ button,select,input,.action {
 }
 button,select,summary,.action{cursor:pointer}
 button,.action{white-space:nowrap;text-decoration:none}
-button:hover:not(:disabled),select:hover,.action:hover,summary:hover{color:var(--ember);border-color:var(--ember)}
+button:hover:not(:disabled),select:hover,.action:hover,summary:hover{color:var(--text);border-color:var(--muted);background:var(--lift)}
 button:active:not(:disabled),.action:active{background:var(--lift)}
 button:focus-visible{outline-offset:-3px}
 button:disabled{color:var(--quiet);border-color:var(--border);cursor:not-allowed}
 button.primary:disabled{background:var(--card)}
 .primary{background:var(--ember);color:var(--bg);border-color:var(--ember);font-weight:700}
-.primary:hover:not(:disabled){background:#ff924f;color:var(--bg)}
+.primary:hover:not(:disabled){background:#ff924f;border-color:#ff924f;color:var(--bg)}
 .primary:focus-visible{outline-color:var(--bg)}
 button.danger{border-color:#81483e}
-button.link{background:none;padding:2px 0;color:var(--ember);border:0;text-decoration:underline;text-underline-offset:4px;text-align:left;white-space:normal}
-input{width:100%} input[type=checkbox]{width:20px;height:20px;accent-color:var(--ember)}
+button.danger:hover:not(:disabled){color:var(--red);border-color:var(--red);background:#241311}
+button.link{background:none;padding:2px 0;color:var(--text);border:0;text-decoration:underline;text-decoration-color:var(--control);text-underline-offset:4px;text-align:left;white-space:normal}
+button.link:hover:not(:disabled){background:none;color:var(--text);text-decoration-color:var(--text)}
+input{width:100%} input[type=checkbox]{width:20px;height:20px;accent-color:var(--text)}
 input:user-invalid{border-color:var(--red)}
 label{font-size:13px;color:var(--muted)}
 label input,label select{display:block;margin-top:4px;width:100%}
@@ -94,7 +99,7 @@ label>input[type=checkbox]{display:inline-block;margin:0;width:16px;height:16px;
 #mode{color:var(--muted)}
 #job-state{font-size:13px}
 #mode::before{content:'';display:inline-block;width:7px;height:7px;background:var(--green);margin-right:8px}
-body[data-demo] #mode::before{background:var(--ember)}
+body[data-demo] #mode::before{background:var(--warn)}
 .tools{gap:4px}
 .tools button,.tools a,#share{display:inline-flex;align-items:center;gap:8px}
 .tools button,.tools a{background:none;border-color:transparent;color:var(--muted)}
@@ -151,18 +156,23 @@ body[data-stale] #mode{color:var(--warn)}
 .provider-tab:hover{background:var(--lift);color:var(--text)}
 .provider-tab[aria-pressed=true]{background:var(--lift);color:var(--text);box-shadow:inset 0 -2px var(--ember)}
 .provider-tab[aria-pressed=true] small.good{color:var(--green)}
-.rp-pod{padding:12px 14px;display:flex;flex-direction:column;gap:8px;border-bottom:1px solid var(--border)}
+.rp-pod{padding:12px 14px;display:flex;flex-direction:column;gap:7px;border-bottom:1px solid var(--border)}
 .rp-pod+.rp-pod{border-top:1px solid var(--hair)}
+.rp-pod-hw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-pod-meta{display:flex;flex-wrap:wrap;gap:2px 10px;line-height:1.45}
 .rp-pod-actions{display:flex;flex-direction:column;gap:6px;padding-top:4px}
-.rp-pod-actions button{text-align:left;white-space:normal}
-.rp-ssh{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;background:var(--bg);border:1px solid var(--hair);padding:5px 8px;font-size:12px}
-.rp-ssh code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text)}
-.rp-ssh button{padding:3px 8px;font-size:11px}
-.compact-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-top:1px solid var(--hair);font-size:12px}
+.rp-pod-actions button{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rp-ssh{display:flex;flex-direction:column;gap:5px;background:var(--bg);border:1px solid var(--hair);padding:6px 8px;font-size:12px}
+.rp-ssh-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rp-ssh-head .row{gap:6px;flex-wrap:nowrap}
+.rp-ssh code{display:block;width:100%;overflow-x:auto;white-space:nowrap;color:var(--text);font-size:11.5px;line-height:1.4}
+.rp-ssh button{padding:2px 8px;font-size:11px}
+.compact-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-top:1px solid var(--hair);font-size:12px;flex-wrap:nowrap}
+.compact-row>div:first-child{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .compact-row:first-child{border-top:0}
-.compact-row .row{gap:6px}
+.compact-row .row{gap:6px;flex-wrap:nowrap;flex:none}
 .compact-row button{padding:3px 8px;font-size:11px}
-.vm-latest{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:10px 14px;border-bottom:1px solid var(--hair);background:var(--surface);font-size:12px;align-items:baseline;box-shadow:inset 2px 0 var(--ember)}
+.vm-latest{display:grid;grid-template-columns:104px minmax(0,1fr);gap:8px;padding:10px 14px;border-bottom:1px solid var(--hair);background:var(--card);font-size:12px;align-items:baseline;box-shadow:inset 2px 0 var(--muted)}
 .vm-latest b{white-space:nowrap}
 .vm-log-fold{border:0;background:none}
 .vm-log-fold>summary{padding:8px 14px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-bottom:0}
@@ -174,32 +184,33 @@ body[data-stale] #mode{color:var(--warn)}
 .device{display:grid;grid-template-columns:minmax(0,1fr) 8ch 12ch;align-items:center;gap:12px;padding:0 20px;min-height:46px;border-top:1px solid var(--hair);font-size:14px}
 label.device{cursor:pointer;color:var(--text)}
 .device>span:first-child{display:flex;align-items:center;gap:12px}
-.device input{margin:0;width:16px;min-height:16px;height:16px;accent-color:var(--ember);flex:none}
+.device input{margin:0;width:16px;min-height:16px;height:16px;accent-color:var(--text);flex:none}
 .device:not(label){min-height:36px;font-size:11px;background:var(--card);color:var(--muted)}
 label.device:hover{background:var(--lift)}
-.device:has(:checked){background:var(--orange-fill);box-shadow:inset 3px 0 var(--ember);color:var(--ember)}
+.device:has(:checked){background:var(--card);box-shadow:inset 3px 0 var(--text);color:var(--text)}
 .device:focus-within{outline:2px solid var(--ember);outline-offset:-2px}
 #session-options,#rp-session-options{background:var(--card);gap:20px}
 #session-options select,#session-options input,#rp-session-options select,#rp-session-options input{background:var(--surface)}
 #session-options .primary,#rp-session-options .primary{font-size:15px;min-height:48px}
 #intent{display:flex}
 #intent button{flex:1;min-height:44px}
-#intent button[aria-pressed=true]{background:var(--orange-fill);font-weight:bold}
+#intent button[aria-pressed=true]{background:var(--lift);border-color:var(--text);color:var(--text);font-weight:bold}
 #intent button:disabled{border-color:var(--border)}
 #quote,#rp-quote{border-block:1px solid var(--border);padding-block:16px}
 #quote strong,#rp-quote strong{font-size:22px;line-height:28px;letter-spacing:-.04em}
 #model-name{font-size:16px;white-space:normal}
 #model-info,#policy,#rate-note,#rp-policy,#rp-rate-note{font-size:13px}
 #g-ret{width:8ch;margin:0}
-#session-list .split{border-top:1px solid var(--hair)}
-#request-log .event:first-child,#rp-log .event:first-child,#run-log .event:first-child{background:var(--orange-fill);color:var(--text);box-shadow:inset 2px 0 var(--ember)}
+#session-list .split{border-top:1px solid var(--hair);flex-wrap:nowrap;gap:8px}
+#session-list .split>span{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#request-log .event:first-child,#rp-log .event:first-child,#run-log .event:first-child{background:var(--card);color:var(--text);box-shadow:inset 2px 0 var(--muted)}
 #run-log{max-height:clamp(300px,42dvh,500px)}
 .req-progress{height:3px;background:var(--border)}
-.req-progress>div{height:100%;background:var(--ember);transition:width .25s ease}
+.req-progress>div{height:100%;background:var(--ember)}
 .req-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));border-bottom:1px solid var(--border);background:var(--card)}
-.req-metrics>div{padding:10px 12px;border-right:1px solid var(--hair)}
+.req-metrics>div{padding:10px 12px;border-right:1px solid var(--hair);min-width:0}
 .req-metrics>div:last-child{border-right:0}
-.req-metrics strong{display:block;font-size:13px;margin-top:4px;font-weight:700;color:var(--text)}
+.req-metrics strong{display:block;font-size:12.5px;margin-top:4px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .req-log-head{padding:6px 12px;border-bottom:1px solid var(--hair);background:var(--surface)}
 #idle-panel,#rp-idle-panel,#request-guide{border-top:1px solid var(--hair)}
 .idle-row{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
@@ -208,7 +219,7 @@ label.device:hover{background:var(--lift)}
 #idle-form p,#rp-idle-form p,#request-guide p{max-width:85ch}
 @container(min-width:960px){
   #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])),
-  #runpod-form[hidden]+.compute-live:has(#rp-activity:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,30cqi,440px);gap:12px;align-items:start}
+  #runpod-form[hidden]+.compute-live:has(#rp-activity:not([hidden])){display:grid;grid-template-columns:minmax(0,1fr) clamp(356px,31cqi,440px);gap:12px;align-items:start}
   #gpu-form[hidden]+.compute-live:has(#request-activity:not([hidden])) #request-log,
   #runpod-form[hidden]+.compute-live:has(#rp-activity:not([hidden])) #rp-log{min-height:clamp(260px,calc(100dvh - 400px),620px);max-height:max(320px,calc(100dvh - 340px))}
 }
@@ -252,7 +263,7 @@ details[open]>summary,.panel>.split:first-child{border-bottom:1px solid var(--bo
 .metrics>div{padding:16px;border-right:1px solid var(--border)}
 .metrics>div:last-child{border:0}
 .metrics strong{display:block;font-size:clamp(18px,2.3cqi,28px);margin-top:4px;letter-spacing:-.04em}
-.metrics>div:first-child strong{color:var(--ember)}
+.metrics>div:first-child strong{color:var(--text)}
 .fields,.workers{gap:12px;align-items:end}
 .monitor{grid-template-columns:2fr minmax(264px,1fr);gap:0;border:1px solid var(--border)}
 .monitor>.panel{border:0}
@@ -262,7 +273,7 @@ details[open]>summary,.panel>.split:first-child{border-bottom:1px solid var(--bo
 .filmstrip-head{border-bottom:1px solid var(--border)}
 .filmstrip-meta{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;min-width:0}
 .filmstrip-meta .link{color:var(--text);font-weight:700;text-decoration:underline;text-underline-offset:3px}
-.filmstrip-meta .link:hover{color:var(--ember)}
+.filmstrip-meta .link:hover{color:var(--text);text-decoration-color:var(--text)}
 .filmstrip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--surface)}
 .film-frame{padding:12px 14px;border-right:1px solid var(--border);display:grid;gap:8px;align-content:start;min-width:0}
 .film-frame:last-child{border-right:0}
@@ -279,8 +290,8 @@ details[open]>summary,.panel>.split:first-child{border-bottom:1px solid var(--bo
 #loss-svg{width:100%;display:block;height:clamp(176px,20cqi,248px);touch-action:pan-y}
 #loss-svg text{font:12px var(--mono);fill:var(--muted)}
 .chart{position:relative}
-#hint{position:absolute;top:0;pointer-events:none;background:var(--card);color:var(--text);border:1px solid var(--ember);padding:4px 8px;font-size:12px}
-.switch[aria-pressed=true]{color:var(--ember);border-color:var(--ember)}
+#hint{position:absolute;top:0;pointer-events:none;background:var(--card);color:var(--text);border:1px solid var(--muted);padding:4px 8px;font-size:12px}
+.switch[aria-pressed=true]{color:var(--text);border-color:var(--text);background:var(--lift)}
 .scroll{max-height:58dvh;overflow:auto;scroll-padding-top:44px}
 table{width:100%;text-align:left;border-spacing:0;font-size:13px}
 th,td{padding:12px 16px;border-bottom:1px solid var(--hair)}
@@ -296,7 +307,7 @@ tbody tr:hover,tbody tr:hover td:first-child{background:var(--lift)}
 .event{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px;padding:10px 16px;border-bottom:1px solid var(--hair);color:var(--muted);align-items:baseline}
 .log button{font-size:inherit}
 .log button.link,.vm-latest button.link{color:var(--text);text-decoration-color:var(--control)}
-.log button.link:hover,.log button.link:focus-visible,.vm-latest button.link:hover,.vm-latest button.link:focus-visible{color:var(--ember);text-decoration-color:var(--ember)}
+.log button.link:hover,.log button.link:focus-visible,.vm-latest button.link:hover,.vm-latest button.link:focus-visible{color:var(--text);text-decoration-color:var(--text)}
 .event b{white-space:nowrap}
 .hero:has(~ #collect:not([hidden])) h1{text-transform:none;letter-spacing:0}
 .workers{grid-template-columns:repeat(auto-fit,minmax(min(100%,264px),1fr));gap:8px}
@@ -323,9 +334,10 @@ body[data-demo] .worker .task-name{max-height:6em;overflow:auto}
 #sources{display:grid;gap:16px}
 #sources h3{margin-bottom:4px}
 .source-filter{width:100%;display:grid;grid-template-columns:minmax(0,1fr) 64px 4ch;align-items:center;text-align:left;gap:8px;white-space:normal;padding:5px 4px;background:none;border:0;border-bottom:1px solid var(--hair)}
-.source-filter[aria-pressed=true]{background:var(--orange-fill);color:var(--ember);box-shadow:inset 2px 0 var(--ember)}
+.source-filter[aria-pressed=true]{background:var(--card);color:var(--text);box-shadow:inset 2px 0 var(--text)}
 .source-filter i{background:var(--border);height:5px}
-.source-filter i::before{content:'';display:block;height:100%;background:var(--ember);width:var(--share)}
+.source-filter i::before{content:'';display:block;height:100%;background:var(--muted);width:var(--share)}
+.source-filter[aria-pressed=true] i::before{background:var(--text)}
 .source-filter b{text-align:right}
 @container (min-width:1000px){
   .pool-layout{grid-template-columns:minmax(0,1fr) clamp(292px,24cqi,360px)}
@@ -348,7 +360,7 @@ dialog::backdrop{background:#000c}
 dialog>.split{position:sticky;top:0;background:var(--card);border-bottom:1px solid var(--border);z-index:1;flex-wrap:nowrap}
 #confirm{width:min(500px,94vw)}
 #sku-open{border-color:var(--control);color:var(--text)}
-#sku-open:hover{border-color:var(--ember);color:var(--ember)}
+#sku-open:hover{border-color:var(--muted);color:var(--text);background:var(--lift)}
 #sku-catalog{width:min(1020px,96vw);height:min(800px,90dvh)}
 #sku-catalog[open]{display:flex;flex-direction:column}
 #sku-catalog>div:not(#sku-list){flex:none}
@@ -362,10 +374,10 @@ dialog>.split{position:sticky;top:0;background:var(--card);border-bottom:1px sol
 #sku-list{scroll-padding-top:40px}
 .sku-row small{display:block;line-height:1.5;font-size:11px}
 .sku-row strong{font-size:13px}
-.sku-row:enabled:hover,.sku-row:focus-visible,.sku-row[aria-pressed=true]{background:var(--orange-fill);box-shadow:inset 2px 0 var(--ember)}
+.sku-row:enabled:hover,.sku-row:focus-visible,.sku-row[aria-pressed=true]{background:var(--card);box-shadow:inset 2px 0 var(--text)}
 .sku-row:disabled{cursor:default;color:var(--muted)}
 .sku-row .pick{text-align:center;border:1px solid var(--control);padding:4px}
-.sku-row:enabled .pick{color:var(--ember)}
+.sku-row:enabled .pick{color:var(--text)}
 @media(max-width:840px){
   #sku-catalog .sku-row{grid-template-columns:1fr auto;gap:4px 12px;padding:12px}
   #sku-catalog .sku-row.eyebrow{display:none}
@@ -376,7 +388,7 @@ dialog>.split{position:sticky;top:0;background:var(--card);border-bottom:1px sol
   #sku-tools select{max-width:none}
 }
 #raw-log{max-height:65dvh}
-.toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:94%;background:var(--card);border:1px solid var(--ember);padding:12px 16px;z-index:5}
+.toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:94%;background:var(--card);border:1px solid var(--muted);padding:12px 16px;z-index:5}
 .toast:empty{display:none}
 
 /* Each column is the same held-out task in both runs. */
@@ -408,8 +420,8 @@ dialog>.split{position:sticky;top:0;background:var(--card);border-bottom:1px sol
 .distribution{display:grid;grid-template-columns:minmax(72px,auto) 1fr auto;gap:12px;align-items:center;font-size:13px}
 .distribution meter{width:100%;height:12px;appearance:none;background:var(--border);border:0}
 meter::-webkit-meter-bar{background:var(--border);border:0;border-radius:0}
-meter::-webkit-meter-optimum-value{background:var(--ember)}
-meter::-moz-meter-bar{background:var(--ember)}
+meter::-webkit-meter-optimum-value{background:var(--muted)}
+meter::-moz-meter-bar{background:var(--muted)}
 .distribution strong{text-align:right}
 .cell{font-weight:700}
 .cell.gained{color:var(--green);border-color:var(--green)}
@@ -419,8 +431,8 @@ meter::-moz-meter-bar{background:var(--ember)}
 .baseline-note{font-size:12px;color:var(--muted);margin-top:4px}
 .run-name{font:inherit;text-align:left;white-space:normal;background:none;border:0;padding:0;width:100%;color:var(--text)}
 .run-name:hover,.run-name:focus-visible{text-decoration:underline;text-underline-offset:4px}
-#board tr[data-chosen] td:first-child{border-left:3px solid var(--ember);padding-left:13px}
-#board tr[data-chosen] .run-name{color:var(--ember)}
+#board tr[data-chosen] td:first-child{border-left:3px solid var(--text);padding-left:13px}
+#board tr[data-chosen] .run-name{color:var(--text);font-weight:700}
 @media(max-width:370px){
   .rail button span{font-size:10px}
   .metrics .eyebrow{font-size:9px}
@@ -522,6 +534,7 @@ meter::-moz-meter-bar{background:var(--ember)}
 }
 @media(prefers-reduced-motion:no-preference){
   button,.action{transition:background-color .12s,color .12s,border-color .12s}
+  .req-progress>div{transition:width .25s ease}
   dialog[open]{animation:enter .14s ease-out}
   @keyframes enter{from{opacity:0;transform:translateY(6px)}}
 }
@@ -553,11 +566,11 @@ label.device .num:last-child{grid-column:-2}
   .tools button,.tools a,button,.action,select,input{font-size:12px;padding:5px 10px;line-height:18px}
   .tools button,.tools a,#gpu-action,#request,#rp-request{font-size:11px;text-transform:uppercase;letter-spacing:.07em}
   .tools button,.tools a{border:1px solid var(--border)}
-  .tools button:hover,.tools a:hover{border-color:var(--ember)}
+  .tools button:hover,.tools a:hover{border-color:var(--muted);background:var(--lift)}
   body[data-demo] .tools{order:initial;width:auto}
   body[data-demo] .top .wrap{padding-block:0}
   html:has(body[data-demo]){scroll-padding-top:64px}
-  body[data-demo] #mode{display:block;color:var(--ember);font-size:10px}
+  body[data-demo] #mode{display:block;color:var(--warn);font-size:10px}
   body[data-demo] #view-name{display:none}
   main.wrap{margin-left:var(--nav);width:calc(100% - var(--nav))}
   .console-nav{position:fixed;inset:var(--header) auto 30px 0;width:var(--nav);border-right:1px solid var(--control);display:flex;flex-direction:column;background:var(--bg);overflow:auto}
@@ -574,11 +587,11 @@ label.device .num:last-child{grid-column:-2}
   .local-rig{margin-top:auto;border-top:1px solid var(--border);padding:12px 10px;font-size:10.5px;color:var(--muted)}
   .local-rig .eyebrow{margin-bottom:8px;display:block}
   .local-rig p{margin:6px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .console-foot{position:fixed;inset:auto 0 0;display:flex;align-items:center;gap:16px;border-top:1px solid var(--ember);background:var(--surface);height:30px;padding:0 12px;z-index:3;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .console-foot{position:fixed;inset:auto 0 0;display:flex;align-items:center;gap:16px;border-top:1px solid var(--border);background:var(--surface);height:30px;padding:0 12px;z-index:3;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
   .console-foot .foot-right{margin-left:auto;display:flex;align-items:center;gap:10px}
-  .console-foot .foot-btn{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:3px 9px;border:1px solid color-mix(in srgb,var(--ember) 45%,var(--border));background:var(--bg);color:var(--text);text-decoration:none;font-size:10px;letter-spacing:.12em;line-height:1;white-space:nowrap}
-  .console-foot .foot-btn:hover,.console-foot .foot-btn:focus-visible{border-color:var(--ember);background:var(--orange-fill);color:var(--ember)}
-  .console-foot strong::before{content:'';display:inline-block;width:7px;height:7px;background:var(--ember);margin-right:6px}
+  .console-foot .foot-btn{display:inline-flex;align-items:center;gap:5px;min-height:22px;padding:3px 9px;border:1px solid var(--control);background:var(--bg);color:var(--text);text-decoration:none;font-size:10px;letter-spacing:.12em;line-height:1;white-space:nowrap}
+  .console-foot .foot-btn:hover,.console-foot .foot-btn:focus-visible{border-color:var(--text);background:var(--lift);color:var(--text)}
+  .console-foot strong::before{content:'';display:inline-block;width:7px;height:7px;background:var(--muted);margin-right:6px}
   .telemetry{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));border-bottom:1px solid var(--control);background:var(--surface)}
   .telemetry>div{padding:8px 12px;border-right:1px solid var(--border);min-width:0}
   .telemetry strong{display:block;font-size:12px;margin-top:2px;font-weight:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -601,28 +614,28 @@ label.device .num:last-child{grid-column:-2}
   .device:not(label){font-size:11px;min-height:28px;letter-spacing:.06em;background:none;border:0}
   #devices,#rp-devices{display:grid;gap:4px}
   label.device{border:1px solid var(--hair);background:var(--surface)}
-  label.device:has(:checked){border-color:var(--ember);background:var(--orange-fill);color:var(--text)}
+  label.device:has(:checked){border-color:var(--muted);background:var(--card);box-shadow:inset 3px 0 var(--text);color:var(--text)}
   label.device:hover{border-color:var(--control);background:var(--lift)}
   .device input{width:13px;height:13px;min-height:13px}
   .model-count,.meter{display:block}
   .meter{height:8px;background:var(--lift)}
-  .meter i{display:block;height:100%;background:#847261}
-  .device:has(:checked) .meter i{background:var(--ember)}
+  .meter i{display:block;height:100%;background:#6b5d50}
+  .device:has(:checked) .meter i{background:var(--text)}
   #session-options,#rp-session-options{background:var(--surface);padding:12px;gap:14px;border:0;border-left:1px solid var(--control)}
   #session-options .primary,#rp-session-options .primary{min-height:34px;font-size:12px;order:-1}
   #session-options h2,#rp-session-options h2{color:var(--muted);font-size:10px;letter-spacing:.14em}
   #session-options p,#session-options label,#rp-session-options p,#rp-session-options label{font-size:12px}
   #intent button{min-height:34px}
-  #quote,#rp-quote{padding:12px;border:1px solid var(--control);background:var(--orange-fill)}
+  #quote,#rp-quote{padding:12px;border:1px solid var(--border);background:var(--card)}
   #quote strong,#rp-quote strong{font-size:17px}
-  #policy,#rp-policy{border-left:2px solid var(--ember);padding-left:10px}
+  #policy,#rp-policy{border-left:2px solid var(--control);padding-left:10px}
   #model-name{font-size:14px}
   #model-matrix{display:block;margin-top:16px;border:1px solid var(--border);padding:10px}
   #model-matrix .split{margin-bottom:8px}
   #recipe-list{display:grid;max-height:238px;overflow:auto}
   #recipe-list button{display:grid;grid-template-columns:minmax(0,1fr) 11ch 8ch 10ch;gap:8px;text-align:left;align-items:center;padding:8px;border:0;border-bottom:1px solid var(--hair);background:none;white-space:normal}
   #recipe-list button:hover{background:var(--lift)}
-  #recipe-list button[aria-pressed=true]{box-shadow:inset 2px 0 var(--ember);background:var(--orange-fill)}
+  #recipe-list button[aria-pressed=true]{box-shadow:inset 2px 0 var(--text);background:var(--card)}
   #recipe-list small{display:block;font-size:11px}
   #recipe-list .num{font-size:11px}
   #recipe-list .good{background:var(--pass-fill);padding:2px 4px}
@@ -653,7 +666,7 @@ label.device .num:last-child{grid-column:-2}
 <header class="top"><div class="wrap split">
   <div class="row brand-wrap">
     <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 4h7v24H2zM12 15 21 4h9L19 16l11 12h-9L12 17zM12 21l6 7h-6z"/></svg>
-    <span class="brand">KILN</span><small id="version">v0.3.0</small>
+    <span class="brand">KILN</span><small id="version">v0.3.1</small>
     <div><span class="desktop" id="view-name">KILN</span><span class="eyebrow" id="mode">Local console</span><strong id="job-state" role="status"></strong></div>
   </div>
   <div class="row tools"><select hidden id="replays" aria-label="Choose a replay"><option value="runpod">RunPod · Live</option><option value="qwen4">Qwen4 · 95</option><option value="inkling">Inkling · 81</option><option value="waterfall">Colab request</option><option value="workers">Workers</option><option value="done">Completed</option></select>
@@ -685,7 +698,7 @@ label.device .num:last-child{grid-column:-2}
   </div>
   <div class="workspace" id="workspace" tabindex="-1">
   <div class="notice" role="alert" hidden id="error"><span id="problem"></span><button id="retry">Retry now</button></div>
-  <div class="notice" hidden id="setup"><span id="missing"></span> <a href="https://github.com/mattmartinez/kiln#what-you-need-to-run-jobs" target="_blank" rel="noopener">Setup guide</a></div>
+  <div class="notice" hidden id="setup"><span id="missing"></span> <a href="https://github.com/mattmartinez/kiln/blob/main/docs/reference.md#required-external-tools" target="_blank" rel="noopener">Setup guide</a></div>
   <header class="hero">
     <div class="split"><div><div id="phase" class="eyebrow accent">Connecting</div><h1 id="title">Reading pipeline state</h1><p id="status"></p></div>
       <div class="row">
@@ -923,7 +936,7 @@ label.device .num:last-child{grid-column:-2}
           <div class="split small"><span id="loss-window"></span><span id="speed-window"></span></div>
         </div>
         <aside class="stack panel pad"><div class="stack tight"><span id="lesson-label" class="eyebrow">Latest lesson</span><button class="link lesson" id="current"></button><p id="lesson-title"></p></div>
-          <div class="stack tight readout"><div class="split"><span class="muted">GPU utilization</span><strong id="util"></strong></div><div class="split"><span class="muted">Temperature</span><strong id="temp"></strong></div><div class="split"><span class="muted">Peak memory</span><strong id="memory"></strong></div></div>
+          <div class="stack tight readout"><div class="split"><span class="muted">GPU utilization</span><strong id="util"></strong></div><div class="split"><span class="muted">Temperature</span><strong id="temp"></strong></div><div class="split"><span class="muted">Peak VRAM</span><strong id="memory"></strong></div></div>
         </aside>
       </div>
       <details><summary>How to read epoch, loss and gradient</summary><div class="pad stack"><p><strong>Epoch &amp; Step:</strong> An epoch is one full pass through all packed lessons. Each <code>MICRO</code> row is one training chunk; after <code>gradient accumulation</code> chunks, the trainer makes one <code>STEP</code> update to the LoRA adapter.</p><p><strong>Loss:</strong> Prediction error on the training lessons — lower means the student is matching the teacher’s fixes more closely. Watch the downward trend across steps rather than a single low point. Only the held-out exam in Step 5 proves generalization on unseen bugs.</p><p><strong>Gradient norm &amp; Learning rate:</strong> Gradient norm measures how strongly the current batch wants to move weights; sustained spikes can mean the learning rate is too high. Learning rate warms up at the start and tapers down toward the end of the run.</p><p id="detail-metrics"></p></div></details>
@@ -1263,8 +1276,8 @@ function trainableTargets() {
     if (p.status === 'RUNNING') {
       out.push({
         key: 'runpod:' + p.id, backend: 'runpod', pod_id: p.id,
-        label: `RunPod · ${p.gpu_short || p.gpu_id || 'GPU'} (${p.id} · ${usdRate(p.cost_per_hour)})`,
-        desc: `RunPod ${p.cloud || ''} ${p.datacenter ? '(' + p.datacenter + ') ' : ''}pod ${p.id}`,
+        label: `RunPod · ${p.gpu_short || p.gpu_id || 'GPU'} (${maskId(p.id)} · ${usdRate(p.cost_per_hour)})`,
+        desc: `RunPod ${p.cloud || ''} ${p.datacenter ? '(' + p.datacenter + ') ' : ''}pod ${maskId(p.id)}`,
         rate: usdRate(p.cost_per_hour),
       });
     }
@@ -1272,17 +1285,22 @@ function trainableTargets() {
   const g = state?.colab, q = state?.compute;
   if (demo) {
     out.push({
-      key: 'colab:demo', backend: 'colab', endpoint: g?.sessions?.[0]?.endpoint,
-      label: `Colab · ${g?.assignments?.[0] || 'G4'} (${liveRate()})`,
-      desc: g?.assignments?.[0] || 'Colab G4', rate: liveRate(),
+      key: 'runpod:demo', backend: 'runpod', pod_id: 'demo9k2r4m8q',
+      label: 'Replay · RunPod RTX PRO 6000 (simulated · no billing)',
+      desc: 'Simulated RunPod RTX PRO 6000 replay', rate: 'No billing',
+    });
+    out.push({
+      key: 'colab:demo', backend: 'colab', endpoint: 'demo',
+      label: 'Replay · Colab G4 (simulated · no billing)',
+      desc: 'Simulated Colab G4 replay', rate: 'No billing',
     });
   } else if (g?.sessions?.length && q?.devices) {
     for (const s of g.sessions) {
       if (q.devices.some(x => x.train && x.id === s.device)) {
         out.push({
           key: 'colab:' + s.endpoint, backend: 'colab', endpoint: s.endpoint,
-          label: `Colab · ${deviceName(s.device)} (${s.endpoint} · ${liveRate()})`,
-          desc: `Colab ${deviceName(s.device)} (${s.endpoint})`, rate: liveRate(),
+          label: `Colab · ${deviceName(s.device)} (${maskId(s.endpoint)} · ${liveRate()})`,
+          desc: `Colab ${deviceName(s.device)} (${maskId(s.endpoint)})`, rate: liveRate(),
         });
       }
     }
@@ -1495,10 +1513,12 @@ async function loadLogs(id,source) {
       }
     }
     if(!raw && id==='rp-log' && box.firstElementChild) {
-      $('rp-latest-event').innerHTML=box.firstElementChild.innerHTML;
+      const first=box.firstElementChild, el=$('rp-latest-event');
+      if(el.dataset.line!==first.line){el.dataset.line=first.line;el.innerHTML=first.innerHTML;}
     }
     if(!raw && id==='request-log' && box.firstElementChild) {
-      $('req-latest-event').innerHTML=box.firstElementChild.innerHTML;
+      const first=box.firstElementChild, el=$('req-latest-event');
+      if(el.dataset.line!==first.line){el.dataset.line=first.line;el.innerHTML=first.innerHTML;}
     }
     if(!raw && id==='rp-log' && source==='runpod_vm' && rpLogMode==='request') {
       const rows=Array.from(box.children), scan=newestFirst?rows:rows.slice().reverse();
@@ -1685,8 +1705,11 @@ function plot() {
     <polyline points="${raw}" stroke="${trend.length?'var(--quiet)':'var(--ember)'}" stroke-width="1.5" fill="none"/>
     <polyline points="${trend.join(' ')}" stroke="var(--ember)" stroke-width="2.5" fill="none"/>
     <circle cx="${end.x}" cy="${end.y}" r="4" fill="var(--text)"/>`;
-  text('loss-caption',`Start ${values[0].toFixed(4)} → ${last.loss.toFixed(4)}`);
-  $('loss-window').classList.toggle('accent',trend.length>0);
+  const med=arr=>{const s=arr.slice().sort((a,b)=>a-b);return s[Math.floor(s.length/2)];};
+  const win=Math.min(15,Math.floor(values.length/2));
+  const minVal=Math.min(...values);
+  text('loss-caption',win>=5?`Median ${med(values.slice(0,win)).toFixed(3)} → ${med(values.slice(-win)).toFixed(3)} · Min ${minVal.toFixed(3)}`:`Start ${values[0].toFixed(4)} → ${last.loss.toFixed(4)}`);
+  $('loss-window').classList.toggle('loss-legend',trend.length>0);
   text('loss-window',trend.length?'Orange: 5-step median':'Raw loss per step');
   const speeds=points.slice(-10).map(p=>p.tok_s).filter(v=>Number.isFinite(v) && v>0).sort((a,b)=>a-b);
   const mid=Math.floor(speeds.length/2);
@@ -1719,9 +1742,11 @@ function renderTrain() {
   }
   show('training',running || (history && expanded));
   if(!$('training').hidden) {
+    const epNow=t.current_epoch||p?.epoch, epTot=t.total_epochs||p?.total_epochs;
+    const vramCap=t.provider==='runpod' && rpActivePods()[0]?.gpu_vram_gb?rpActivePods()[0].gpu_vram_gb:t.vram_total_gb;
     const metrics=pref
-      ? [[`${prefLabel} step`,`${t.simpo_step||0} / ${t.simpo_total_steps}`],['SFT steps',`${t.current_step||0} / ${t.total_steps||'—'}`],[`${prefLabel} loss`,t.simpo_loss!=null?t.simpo_loss.toFixed(4):'—'],['Margin / Pref',t.simpo_margin!=null?`${t.simpo_margin>=0?'+':''}${t.simpo_margin.toFixed(3)} · ${t.simpo_pref_acc??'—'}%`:'—'],['Peak VRAM',t.vram_peak_gb?`${t.vram_peak_gb} / ${t.vram_total_gb||'—'} GB`:'—']]
-      : [['Step',`${t.current_step||0} / ${t.total_steps||'—'}`],['Epoch',p?`${p.epoch} / ${p.total_epochs}`:'—'],['Loss',p?p.loss.toFixed(4):t.last_loss!=null?t.last_loss.toFixed(4):'—'],['Tokens / sec',num(t.tok_s||null)],[running?'Remaining':'Elapsed',duration(running?t.eta_s:p?.elapsed_s)]];
+      ? [[`${prefLabel} step`,`${t.simpo_step||0} / ${t.simpo_total_steps}`],['SFT steps',`${t.current_step||0} / ${t.total_steps||'—'}`],[`${prefLabel} loss`,t.simpo_loss!=null?t.simpo_loss.toFixed(4):'—'],['Margin / Pref',t.simpo_margin!=null?`${t.simpo_margin>=0?'+':''}${t.simpo_margin.toFixed(3)} · ${t.simpo_pref_acc??'—'}%`:'—'],['Peak VRAM',t.vram_peak_gb?`${t.vram_peak_gb} / ${vramCap||'—'} GB`:'—']]
+      : [['Step',`${t.current_step||0} / ${t.total_steps||'—'}`],['Epoch',epNow?`${epNow} / ${epTot||'—'}`:'—'],['Loss',p?p.loss.toFixed(4):t.last_loss!=null?t.last_loss.toFixed(4):'—'],['Tokens / sec',num(t.tok_s||null)],[running?'Remaining':'Elapsed',duration(running?t.eta_s:p?.elapsed_s)]];
     if (!$('metrics').children.length) $('metrics').innerHTML=metrics.map(()=>'<div><span class="eyebrow"></span><strong></strong></div>').join('');
     metrics.forEach(([label,value],i)=>{const el=$('metrics').children[i];el.firstChild.textContent=label;el.lastChild.textContent=value;});
     text('detail-metrics',pref?`Stage 2 ${prefLabel} · step ${t.simpo_step}/${t.simpo_total_steps} · gradient ${t.simpo_gnorm??'—'}`:p?`Step ${p.step} · gradient ${p.gnorm} · learning rate ${p.lr}`:'Waiting for the first update.');
@@ -1730,7 +1755,7 @@ function renderTrain() {
     text('current',shortId(id)||'');
     text('lesson-title',id?state.harvest.tasks.find(r=>r.id===id || r.id===baseId)?.title||t.current_lang:'Waiting for a recorded lesson.');
     text('lesson-label',t.current_micro?'Latest lesson · Micro '+t.current_micro:'Latest lesson');
-    text('memory',t.vram_peak_gb?`${t.vram_peak_gb} / ${t.vram_total_gb||'—'} GB`:'—');
+    text('memory',t.vram_peak_gb?`${t.vram_peak_gb} / ${vramCap||'—'} GB`:'—');
     text('util',t.gpu_util==null?'—':t.gpu_util+'%');text('temp',t.gpu_temp==null?'—':t.gpu_temp+' °C');
     plot();
   }
@@ -2093,11 +2118,12 @@ function formatRunway(rp, g, t){
   if(rpActive && rp.rate_per_hour_usd>0 && rp.balance_usd!=null){
     const mins=Math.max(0,Math.floor(60*rp.balance_usd/rp.rate_per_hour_usd));
     const rw=mins>=60?`~${Math.floor(mins/60)}h ${mins%60}m`:`~${mins}m`;
-    return t.status==='running' && t.provider==='runpod' && t.eta_s!=null?`${rw} (ETA ${shortDur(t.eta_s)})`:`${rw} left`;
+    return t.status==='running' && t.provider==='runpod' && t.eta_s!=null?`${rw} (ETA ${duration(t.eta_s)})`:`${rw} left`;
   }
   if(g.assignments?.length && g.rate_per_hour>0 && g.balance!=null){
     const hrs=g.balance/g.rate_per_hour;
-    return hrs>=1?`~${Math.floor(hrs)}h ${Math.floor((hrs%1)*60)}m CU`:`~${Math.floor(hrs*60)}m CU`;
+    const rw=hrs>=1?`~${Math.floor(hrs)}h ${Math.floor((hrs%1)*60)}m CU`:`~${Math.floor(hrs*60)}m CU`;
+    return t.status==='running' && t.provider!=='runpod' && t.eta_s!=null?`${rw} (ETA ${duration(t.eta_s)})`:rw;
   }
   return 'Not billing';
 }
@@ -2155,36 +2181,36 @@ $('rp-key-form').onsubmit=async e=>{
   finally{$('rp-key-save').disabled=false;text('rp-key-save','Save key');}
 };
 $('rp-pod-list').onclick=async e=>{
-  const revealBtn=e.target.closest('[data-reveal-pod]');
-  if(revealBtn){
-    const pid=revealBtn.dataset.revealPod;
-    if(revealedPods.has(pid))revealedPods.delete(pid); else revealedPods.add(pid);
+  const btn=e.target.closest('button[data-pod-act]');
+  if(!btn)return;
+  const idx=Number(btn.dataset.podIdx);
+  const pod=rpState().pods[idx];
+  if(!pod)return;
+  const act=btn.dataset.podAct;
+  if(act==='reveal'){
+    if(revealedPods.has(pod.id))revealedPods.delete(pod.id); else revealedPods.add(pod.id);
     renderRunPod();
     return;
   }
-  const copyBtn=e.target.closest('[data-copy-ssh]');
-  if(copyBtn){
-    try{await navigator.clipboard.writeText(copyBtn.dataset.copySsh);toast('SSH command copied');}
+  if(act==='copy'){
+    const cmd=pod.ssh_direct?.command||'';
+    if(!cmd)return;
+    try{await navigator.clipboard.writeText(cmd);toast('SSH command copied');}
     catch{toast('Copy unavailable — reveal and select the SSH command manually.');}
     return;
   }
-  const stopBtn=e.target.closest('[data-stop-train]');
-  if(stopBtn){
+  if(act==='stop'){
     confirmAction('Stop training','Stop the KILN training controller on this pod. The RunPod pod will remain running and billing until terminated.','Only the controller started by KILN will stop.','train/stop',{},true);
     return;
   }
-  const trainBtn=e.target.closest('[data-train-pod]');
-  if(trainBtn){
+  if(act==='train'){
     selectStep('train');
     syncTrainTargets();
-    $('t-target').value='runpod:'+trainBtn.dataset.trainPod;
+    $('t-target').value='runpod:'+pod.id;
     render();
     return;
   }
-  const termBtn=e.target.closest('[data-terminate-pod]');
-  if(termBtn){
-    const pod=rpState().pods.find(p=>p.id===termBtn.dataset.terminatePod);
-    if(!pod)return;
+  if(act==='terminate'){
     const t=state.train, onThisPod=t.status==='running' && t.provider==='runpod' && (!t.pod_id || t.pod_id===pod.id);
     const pref=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
     const stepNote=onThisPod?(pref?`at ${t.stage.toUpperCase()} step ${t.simpo_step}/${t.simpo_total_steps}`:t.total_steps?`at step ${t.current_step}/${t.total_steps}`:'in progress'):'';
@@ -2277,14 +2303,15 @@ function renderRunPod(){
     const pct=train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
     const phase=train.phase||(rpTraining?(pref?`Training ${prefLabel}`:'Training LoRA'):train.status==='completed'?'Complete':train.status==='error'?'Failed':'Stopped');
     const detail=train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
-    const speedEta=train.phase_eta?`ETA\u00a0${train.phase_eta}`:train.eta_s!=null && rpTraining?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${shortDur(train.eta_s)}\u00a0left`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
+    const speedEta=train.phase_eta?`ETA ${train.phase_eta}`:train.eta_s!=null && rpTraining?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${duration(train.eta_s)}`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
+    const rpCap=activePods[0]?.gpu_vram_gb||train.vram_total_gb;
     text('rp-activity-title',`${rpTraining?'Pod workload':'Last RunPod job'} · ${m.name}`);
     text('rp-activity-age',rpTraining?(train.log_age_s!=null && train.log_age_s>5?`Updated ${train.log_age_s}s ago`:'Live'):train.status==='completed'?'Complete':'');
     text('rp-l1','Phase');text('rp-l2','Progress');text('rp-l3','Speed / ETA');text('rp-l4','Peak VRAM');
     text('rp-v1',phase);
     text('rp-v2',pct!=null?`${Math.round(pct)}%${detail?' · '+detail:''}`:detail||'—');
     text('rp-v3',speedEta);
-    text('rp-v4',train.vram_peak_gb?`${train.vram_peak_gb} / ${train.vram_total_gb||'—'} GB`:'—');
+    text('rp-v4',train.vram_peak_gb?`${train.vram_peak_gb} / ${rpCap||'—'} GB`:'—');
     text('rp-log-summary',inActiveSteps?'Recent events (full log & loss curve on 04 Train)':rpTraining?(train.external?'Live RunPod log · External CLI run':'Live RunPod log'):'Last RunPod log');
     setBarProgress('rp-progress',pct);
     loadLogs('rp-log','runpod_train');
@@ -2299,37 +2326,74 @@ function renderRunPod(){
   show('rp-key-clear',!demo && rp.key_source==='state');
   text('rp-key-toggle',rp.configured?(rpKeyOpen?'Hide key':'Edit key'):'Connect key');
   text('rp-balance',!rp.configured?'Not connected':rp.error?'Error':rp.balance_usd==null?'Balance —':`$${rp.balance_usd.toFixed(2)}`);
-  text('rp-vms',!rp.configured?'Connect API key to manage pods.':rp.error?rp.error:activePods.length?`· ${activePods.length} pod${activePods.length>1?'s':''} (${usdRate(rp.rate_per_hour_usd)})`:'· not billing');
+  text('rp-vms',!rp.configured?'Connect API key':rp.error?rp.error:activePods.length?`· ${activePods.length} pod${activePods.length>1?'s':''}`:'· not billing');
   text('rp-watchdog',!rp.watchdog_enabled?'Disabled':rp.active_gpu_work?`Paused (${rp.idle_timeout_min}m limit)`:rp.idle_remaining_s!=null?'In '+duration(rp.idle_remaining_s):`${rp.idle_timeout_min} min`);
   show('rp-terminate-all',activePods.length>1);
   const plist=$('rp-pod-list');
-  const psig=JSON.stringify(rp.pods.map(p=>[p.id,p.status,p.cost_per_hour,p.datacenter,p.runtime?.gpu_util,p.runtime?.gpu_mem_util,p.runtime?.uptime_s,p.ssh_direct?.command,p.stop_at,rpTraining,!!managed.runpod_train?.running,train.current_step,train.total_steps,train.simpo_step,train.simpo_total_steps,train.stage,revealedPods.has(p.id)]));
-  if(psig!==plist.dataset.key){
-    plist.dataset.key=psig;
-    plist.innerHTML=rp.pods.map(p=>{
-      const statusCls=p.status==='RUNNING'?'good':['STARTING','CREATED'].includes(p.status)?'warn':'muted';
-      const rt=p.runtime;
-      const shown=revealedPods.has(p.id);
-      const metrics=[p.gpu_short||p.gpu_id,usdRate(p.cost_per_hour),rt?.gpu_util!=null&&`GPU ${rt.gpu_util}%`,rt?.gpu_mem_util!=null&&`Mem util ${rt.gpu_mem_util}%`,p.ram_gb&&`${p.ram_gb} GB RAM`,rt?.uptime_s!=null&&`Up ${shortDur(rt.uptime_s)}`].filter(Boolean).join(' · ');
-      const sshReal=p.ssh_direct?.command||'';
-      const sshDisplay=shown?(p.ssh_direct?`ssh ${p.ssh_direct.username}@${p.ssh_direct.host} -p\u00a0${p.ssh_direct.port}`:''):'ssh root@•••• -p\u00a0••••';
-      const isLive=['RUNNING','STARTING','CREATED'].includes(p.status);
-      const onThisPod=rpTraining && (!train.pod_id || train.pod_id===p.id);
-      const stepTag=onThisPod?(pref?` at ${train.stage.toUpperCase()} step ${train.simpo_step}`:train.total_steps?` at step ${train.current_step}`:''):'';
-      const termLabel=onThisPod?`Terminate pod · ends run${stepTag} · stops ${usdRate(p.cost_per_hour)}`:`Terminate pod · stops ${usdRate(p.cost_per_hour)}`;
-      return `<div class="rp-pod">
-        <div class="split"><span><strong>${esc(p.name)}</strong> <small class="muted">· ${esc(shown?p.id:maskId(p.id))}</small></span><span class="eyebrow ${statusCls}">${esc(p.status)} · ${esc([p.cloud,p.datacenter].filter(Boolean).join(' · '))}</span></div>
-        <div class="small">${esc(metrics)}</div>
-        <div class="small" title="Server-side RunPod stopAt failsafe">Auto-stop: <strong>${esc(formatLocalStop(p.stop_at))}</strong>${p.volume_gb?` · /workspace ${p.volume_gb} GB`:''}</div>
-        ${sshReal?`<div class="rp-ssh"><code>${esc(sshDisplay)}</code><button type="button" data-reveal-pod="${esc(p.id)}">${shown?'Hide':'Reveal'}</button><button type="button" data-copy-ssh="${esc(sshReal)}">Copy SSH</button></div>`:''}
-        ${isLive?`<div class="rp-pod-actions">
-          ${onThisPod?(managed.runpod_train?.running?`<button type="button" data-stop-train>Stop training (pod keeps billing)</button>`:`<small class="muted">External CLI run · stop in original session (pod keeps billing)</small>`):''}
-          ${p.status==='RUNNING' && !rpTraining && state.curate.exported_count?`<button type="button" data-train-pod="${esc(p.id)}">Set up training</button>`:''}
-          <button type="button" class="danger" data-terminate-pod="${esc(p.id)}">${esc(termLabel)}</button>
-        </div>`:''}
-      </div>`;
-    }).join('');
+  const idKey=rp.pods.map(p=>p.id).join(',');
+  if(idKey!==plist.dataset.ids){
+    plist.dataset.ids=idKey;
+    plist.innerHTML=rp.pods.map((_,idx)=>`<div class="rp-pod">
+      <div class="split"><span class="nowrap"><strong class="p-name"></strong> <small class="muted p-id"></small></span><span class="eyebrow p-status"></span></div>
+      <div class="small rp-pod-hw p-hw"></div>
+      <div class="small rp-pod-meta"><span class="nowrap p-gpu"></span><span class="nowrap p-mem" title="NVML memory controller utilization (not VRAM allocated)"></span><span class="nowrap p-ram"></span><span class="nowrap p-up"></span></div>
+      <div class="small" title="Server-side RunPod stopAt failsafe">Auto-stop <strong class="p-stop"></strong> <span class="nowrap p-vol"></span></div>
+      <div class="rp-ssh p-ssh-box" hidden><div class="rp-ssh-head"><span class="eyebrow">Direct SSH</span><div class="row"><button type="button" data-pod-act="reveal" data-pod-idx="${idx}"></button><button type="button" data-pod-act="copy" data-pod-idx="${idx}">Copy SSH</button></div></div><code class="p-ssh-code"></code></div>
+      <div class="rp-pod-actions p-actions" hidden>
+        <button type="button" data-pod-act="stop" data-pod-idx="${idx}" hidden>Stop training (pod keeps billing)</button>
+        <small class="muted p-ext-note" hidden>External CLI run · stop in original session (pod keeps billing)</small>
+        <button type="button" data-pod-act="train" data-pod-idx="${idx}" hidden>Set up training</button>
+        <button type="button" class="danger" data-pod-act="terminate" data-pod-idx="${idx}"></button>
+      </div>
+    </div>`).join('');
   }
+  rp.pods.forEach((p,idx)=>{
+    const card=plist.children[idx];
+    if(!card)return;
+    const rt=p.runtime, shown=revealedPods.has(p.id);
+    const statusCls=p.status==='RUNNING'?'good':['STARTING','CREATED'].includes(p.status)?'warn':'muted';
+    const setT=(sel,val)=>{const el=card.querySelector(sel);if(el && el.textContent!==val)el.textContent=val;};
+    const setH=(sel,hide)=>{const el=card.querySelector(sel);if(el)el.hidden=!!hide;};
+    setT('.p-name',p.name||'RunPod');
+    setT('.p-id',`· ${shown?p.id:maskId(p.id)}`);
+    const stEl=card.querySelector('.p-status');
+    const stText=`${p.status} · ${[p.cloud,p.datacenter].filter(Boolean).join(' · ')}`;
+    if(stEl.textContent!==stText)stEl.textContent=stText;
+    stEl.className=`eyebrow p-status ${statusCls}`;
+    setT('.p-hw',`${p.gpu_short||p.gpu_id} · ${usdRate(p.cost_per_hour)}`);
+    setT('.p-gpu',rt?.gpu_util!=null?`GPU ${rt.gpu_util}%`:'');
+    setH('.p-gpu',rt?.gpu_util==null);
+    setT('.p-mem',rt?.gpu_mem_util!=null?`NVML mem busy ${rt.gpu_mem_util}%`:'');
+    setH('.p-mem',rt?.gpu_mem_util==null);
+    setT('.p-ram',p.ram_gb?`${p.ram_gb} GB RAM`:'');
+    setH('.p-ram',!p.ram_gb);
+    setT('.p-up',rt?.uptime_s!=null?`Up ${shortDur(rt.uptime_s)}`:'');
+    setH('.p-up',rt?.uptime_s==null);
+    setT('.p-stop',formatLocalStop(p.stop_at));
+    setT('.p-vol',p.volume_gb?`· /workspace ${p.volume_gb} GB`:'');
+    setH('.p-vol',!p.volume_gb);
+    const hasSsh=!!(p.ssh_direct?.command);
+    setH('.p-ssh-box',!hasSsh);
+    if(hasSsh){
+      setT('.p-ssh-code',shown?`ssh ${p.ssh_direct.username}@${p.ssh_direct.host} -p ${p.ssh_direct.port}`:'ssh root@•••• -p ••••');
+      setT('[data-pod-act="reveal"]',shown?'Hide':'Reveal');
+    }
+    const isLive=['RUNNING','STARTING','CREATED'].includes(p.status);
+    setH('.p-actions',!isLive);
+    if(isLive){
+      const onThisPod=rpTraining && (!train.pod_id || train.pod_id===p.id);
+      const managedTrain=!!managed.runpod_train?.running;
+      setH('[data-pod-act="stop"]',!(onThisPod && managedTrain));
+      setH('.p-ext-note',!(onThisPod && !managedTrain));
+      setH('[data-pod-act="train"]',!(p.status==='RUNNING' && !rpTraining && state.curate.exported_count));
+      const stepShort=onThisPod?(pref?`${train.stage.toUpperCase()} ${train.simpo_step}`:train.total_steps?`step ${train.current_step}`:'run'):'';
+      const termBtn=card.querySelector('[data-pod-act="terminate"]');
+      const label=onThisPod?`Terminate pod · ${stepShort} · ${usdRate(p.cost_per_hour)}`:`Terminate pod · ${usdRate(p.cost_per_hour)}`;
+      if(termBtn.textContent!==label)termBtn.textContent=label;
+      const aria=onThisPod?`Terminate pod, ends run at ${stepShort} and stops ${usdRate(p.cost_per_hour)} billing`:`Terminate pod and stop ${usdRate(p.cost_per_hour)} billing`;
+      if(termBtn.getAttribute('aria-label')!==aria){termBtn.setAttribute('aria-label',aria);termBtn.title=aria;}
+    }
+  });
 }
 $('compute-open-train').onclick=()=>selectStep('train');
 function renderCompute(){
@@ -2405,7 +2469,7 @@ function renderCompute(){
     const pct=train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
     const phase=train.phase||(colabTrain?(pref?`Training ${prefLabel}`:'Training LoRA'):train.status==='completed'?'Complete':train.status==='error'?'Failed':'Stopped');
     const detail=train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
-    const speedEta=train.phase_eta?`ETA\u00a0${train.phase_eta}`:train.eta_s!=null && colabTrain?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${shortDur(train.eta_s)}\u00a0left`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
+    const speedEta=train.phase_eta?`ETA ${train.phase_eta}`:train.eta_s!=null && colabTrain?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${duration(train.eta_s)}`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
     text('request-title',`${colabTrain?'VM workload':'Last VM job'} · ${m.name}`);
     text('request-age',colabTrain?(train.log_age_s!=null && train.log_age_s>5?`Updated ${train.log_age_s}s ago`:'Live'):train.status==='completed'?'Complete':'');
     text('req-l1','Phase');text('req-l2','Progress');text('req-l3','Speed / ETA');text('req-l4','Peak VRAM');
@@ -2425,18 +2489,41 @@ function renderCompute(){
   }
   text('balance',g.error?'Unavailable':g.balance==null?'Balance —':g.balance.toFixed(1)+' CU');
   text('watchdog',!g.watchdog_enabled?'Disabled':colabTrain||q?.busy?`Paused (${g.idle_timeout_min}m limit)`:g.idle_remaining_s!=null?'In '+duration(g.idle_remaining_s):`${g.idle_timeout_min} min`);
-  text('vms',g.error?'· check CLI connection':assigned?`· ${assigned} VM${assigned>1?'s':''} (${liveRate()})`:job?.running?'· requesting':'· not billing');
+  text('vms',g.error?'· check CLI':assigned?`· ${assigned} VM${assigned>1?'s':''}`:job?.running?'· requesting':'· not billing');
   show('terminate',!q?.active && (assigned>1 || (assigned && !sessions.length)));
   const list=$('session-list');
-  const key=sessions.map(s=>s.endpoint).join(',')+Boolean(q?.active)+colabTrain+train.current_step;
-  if(key!==list.dataset.key){
-    list.dataset.key=key;
-    list.innerHTML=sessions.map(s=>`<div class="split pad"><span>${esc(deviceName(s.device))} · ${esc(maskId(s.endpoint))}</span>${q.active?'':`<button class="danger" data-release="${esc(s.endpoint)}">${colabTrain?`Release VM · ends run`:'Release VM'}</button>`}</div>`).join('');
+  const sIds=sessions.map(s=>s.endpoint).join(',');
+  if(sIds!==list.dataset.ids){
+    list.dataset.ids=sIds;
+    list.innerHTML=sessions.map((_,idx)=>`<div class="split pad"><span class="s-label"></span><button type="button" class="danger" data-sess-idx="${idx}"></button></div>`).join('');
   }
+  sessions.forEach((s,idx)=>{
+    const row=list.children[idx];
+    if(!row)return;
+    const lbl=`${deviceName(s.device)} · ${maskId(s.endpoint)}`;
+    const sp=row.querySelector('.s-label');
+    if(sp.textContent!==lbl)sp.textContent=lbl;
+    const btn=row.querySelector('button');
+    btn.hidden=!!q?.active;
+    if(!btn.hidden){
+      const stepShort=colabTrain?(pref?`${train.stage.toUpperCase()} ${train.simpo_step}`:train.total_steps?`step ${train.current_step}`:'run'):'';
+      const rateTag=g.rate_per_hour?liveRate():'';
+      const label=colabTrain?`Release VM · ${stepShort}${rateTag?' · '+rateTag:''}`:`Release VM${rateTag?' · '+rateTag:''}`;
+      if(btn.textContent!==label)btn.textContent=label;
+    }
+  });
 }
 $('session-list').onclick=e=>{
-  const endpoint=e.target.dataset.release;
-  if(endpoint)confirmAction('Release VM',`Shut down ${endpoint}. Any work running there will stop and unsaved files will be lost.`,'Billing stops after release.','colab/terminate',{endpoint,confirm_terminate:true},true);
+  const btn=e.target.closest('button[data-sess-idx]');
+  if(!btn)return;
+  const s=(state.colab.sessions||[])[Number(btn.dataset.sessIdx)];
+  if(!s)return;
+  const t=state.train, colabTrain=t.status==='running' && t.provider!=='runpod';
+  const pref=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
+  const stepNote=colabTrain?(pref?`at ${t.stage.toUpperCase()} step ${t.simpo_step}/${t.simpo_total_steps}`:t.total_steps?`at step ${t.current_step}/${t.total_steps}`:'in progress'):'';
+  const warnRun=colabTrain?` This will kill the active ${models[modelKey(t.base_model)].name} run ${stepNote} — unsaved progress since the last checkpoint will be lost.`:' Any work running there will stop and unsaved files will be lost.';
+  const rateNote=state.colab.rate_per_hour?`Stops ${liveRate()} billing after release.`:'Billing stops after release.';
+  confirmAction('Release VM',`Shut down Colab ${deviceName(s.device)} (${maskId(s.endpoint)}).${warnRun}`,rateNote,'colab/terminate',{endpoint:s.endpoint,confirm_terminate:true},true);
 };
 
 function render() {
