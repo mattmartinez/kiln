@@ -67,10 +67,18 @@ During training, **04 Train** shows the live telemetry strip, Stage 1 SFT and St
 
 ## Compare exam runs
 
-KILN reads downloaded adapters from `KILN_STATE_DIR/adapters` and benchmark results from `KILN_SWE26_DIR/results.jsonl`. Run your external quantization patcher and held-out benchmark suite outside KILN, then compare results in the console.
+KILN ships the runnable six-bug `swe26` benchmark suite under [`bench/swe26/`](../bench/swe26/README.md) and falls back to it automatically when `KILN_SWE26_DIR` is unset and `$KILN_BENCH_DIR/swe26` does not exist. Build the offline task checkouts once and evaluate any local OpenAI-compatible server:
+
+```bash
+python3 bench/swe26/build.py
+SWE26_BASE_URL=http://127.0.0.1:8090/v1 ./bench/swe26/run.sh auto my-model-s1
+```
+
+KILN reads downloaded adapters from `KILN_STATE_DIR/adapters`, completed runs from `KILN_SWE26_DIR/results.jsonl`, and active live exam runs from `SWE26_OUT_ROOT`.
 
 1. Click **05 Compare** in the left rail.
-2. Select a **Candidate** run and a **Baseline** run from the dropdown menus.
-3. Review the per-task pass matrix and the gained, lost, and unchanged counts.
-4. Filter the table by text or tier if needed.
-5. Click **Copy results** to render a PNG comparison image of the currently visible runs. Review displayed model names and scores before posting the image.
+2. Follow any active `swe26` or `swe26-val` run live in the top exam tracker card as each task finishes.
+3. Select a **Candidate** run and a **Baseline** run from the dropdown menus.
+4. Review the per-task pass matrix and the gained, lost, and unchanged counts.
+5. Filter the table by text or tier if needed.
+6. Click **Copy results** to render a PNG comparison image of the currently visible runs. Review displayed model names and scores before posting the image.

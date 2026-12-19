@@ -2,6 +2,12 @@
 
 All notable changes to KILN are listed in this file.
 
+## Unreleased
+
+- Bundled the runnable air-gapped six-bug `swe26` benchmark suite under `bench/swe26/` (`manifest.json`, `build.py`, `run.sh`, `report.py`, localhost air-gap proxies, and `README.md`), with automatic `SWE26_DIR` fallback in `server.py` when `KILN_SWE26_DIR` is unset and `$KILN_BENCH_DIR/swe26` does not exist.
+- Added live in-progress `swe26` final-exam tracking on **05 Compare** alongside `swe26-val`, skipping `bash -c` wrapper shells and reading `SWE26_MODEL_LABEL` from `/proc/<pid>/environ`.
+- Updated the public GitHub Pages demo (`docs/demo-data.js`) **05 Compare** leaderboard to 41 verified `swe26` evaluations, including the 5/6 local 16 GB record (`muse-glimmer-1.5-30b-nvfp4-basalt-0spill`), four consecutive 4/6 `muse-glimmer-1.5-30b-q4k` runs, `muse-glimmer-1.5-30b-nvfp4-basalt` (2/6), and `swift-inkling-2-mini-nvfp4` (2/6).
+
 ## v0.3.1, 2026-12-17
 
 - Fixed swallowed clicks and lost keyboard focus during live polling and replay by updating RunPod pod cards, Colab session rows, and newest-event strips in place instead of replacing container `innerHTML` on metric ticks.

@@ -26,7 +26,7 @@ Use this workflow when a user asks you to clone, install, or set up KILN.
    - `google-colab-cli` at `~/.local/bin/colab` or `KILN_COLAB_BIN`, plus its Python environment at `KILN_COLAB_PY`.
    - ColabLLM helper scripts `colab_vm.py`, `restore.py`, and optional `colab_ccu.py` under `~/ColabLLM/scripts` or `KILN_COLAB_SCRIPTS`.
    - A local ColabLLM listener on `http://127.0.0.1:3020` for rate estimates and model serving.
-   - Optional LoRA pipeline scripts `harvest.py`, `collect.py`, `export_sft.py`, `train_lora.py`, and `train_lora_inkling.py` under `~/bench` or `KILN_BENCH_DIR`.
+   - Optional LoRA pipeline scripts `harvest.py`, `collect.py`, `export_sft.py`, `train_lora.py`, and `train_lora_inkling.py` under `~/bench` or `KILN_BENCH_DIR`. The six-bug `swe26` exam suite is bundled in `bench/swe26/` and works out of the box when `KILN_SWE26_DIR` is unset.
 4. If the user keeps those tools in custom directories, pass the matching `KILN_*` environment variables when starting `server.py`. See `docs/reference.md` for all variable names.
 5. Check whether KILN is already running on `http://127.0.0.1:3030/api/state`. If it is not running, start `python3 server.py --host 127.0.0.1 --port 3030` detached in the background so the console stays up after your turn ends.
 6. Request `http://127.0.0.1:3030/api/state` and confirm HTTP 200. Read `missing`, `runpod`, `colab`, and `compute` from the response so you report exact capabilities rather than guesses.

@@ -42,7 +42,7 @@ KILN checks for external tools at startup and on every `/api/state` call. Missin
 | 02 Record | `KILN_TRAIN_DIR/collect.py`, a teacher API account, and the offline sandbox environment. |
 | 03 Pack | `KILN_TRAIN_DIR/export_sft.py`, `KILN_TRAIN_DIR/train_results.jsonl`, and `KILN_SWE26_DIR/manifest.json`. |
 | 04 Train | `KILN_TRAIN_DIR/train_lora.py` for Qwen4 or `KILN_TRAIN_DIR/train_lora_inkling.py` for Inkling, a packed JSONL dataset, and either RunPod compute tools or Colab compute tools. |
-| 05 Compare | Downloaded adapters in `KILN_STATE_DIR/adapters` and evaluation records in `KILN_SWE26_DIR/results.jsonl`. |
+| 05 Compare | Bundled [`bench/swe26/`](../bench/swe26/README.md) suite (`build.py`, `run.sh`, `manifest.json`), evaluation records in `KILN_SWE26_DIR/results.jsonl`, and optional downloaded adapters in `KILN_STATE_DIR/adapters`. |
 
 ## Environment variables
 
@@ -56,7 +56,7 @@ All paths expand `~` when noted in `server.py` and `runpod_gpu.py`.
 | `RUNPOD_API_KEY_FILE` | Empty string | Fallback path to a file containing the RunPod API key. |
 | `KILN_RUNPOD_SSH_KEY` | Auto-detected | Private SSH key path for RunPod direct SSH (falls back to `~/.local/state/kiln/id_ed25519` or `~/.ssh/id_ed25519`). |
 | `KILN_BENCH_DIR` | `~/bench` | Root directory for `swe26` and `swe26-train`. |
-| `KILN_SWE26_DIR` | `$KILN_BENCH_DIR/swe26` | Held-out evaluation manifest and `results.jsonl`. |
+| `KILN_SWE26_DIR` | `$KILN_BENCH_DIR/swe26` if present, otherwise `./bench/swe26` | Held-out `swe26` evaluation manifest, runner scripts, and `results.jsonl`. |
 | `KILN_TRAIN_DIR` | `$KILN_BENCH_DIR/swe26-train` | Directory holding `harvest.py`, `collect.py`, `export_sft.py`, and `train_lora*.py`. |
 | `KILN_COLAB_SCRIPTS` | `~/ColabLLM/scripts` | Directory holding `colab_ccu.py`, `colab_vm.py`, and `restore.py`. |
 | `KILN_COLAB_BIN` | `~/.local/bin/colab` | Path to the `google-colab-cli` executable. |
@@ -174,6 +174,7 @@ Step 2 detects the active teacher model automatically from each worker's `stdout
 | `index.html` | Single-file web UI for the local console. |
 | `demo.py` | Copies `index.html` into `docs/index.html`, injects the replay scripts, checks `VERSION` sync, and scans `docs/` for private text. |
 | `docs/` | GitHub Pages demo files `docs/index.html`, `docs/demo-data.js`, and `docs/demo-shim.js`, plus screenshots and guides. |
+| `bench/swe26/` | Bundled air-gapped six-bug `swe26` benchmark suite (`manifest.json`, `build.py`, `run.sh`, `report.py`, air-gap proxies, and `README.md`). |
 | `VERSION` | Single-line semantic version string kept in sync with `#version` in `index.html`. |
 | `skills/kiln/SKILL.md` | Agent onboarding and safe-operation skill scanned by the Agent Security workflow. |
 | `scripts/check-unicode.py` | Scans tracked text files for invisible, bidirectional, or tag Unicode characters. |
@@ -187,7 +188,8 @@ After you edit `index.html`, rebuild `docs/index.html` and run the verification 
 python3 demo.py
 python3 demo.py --check
 python3 scripts/check-unicode.py
-python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py
+python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py bench/swe26/*.py
+bash -n bench/swe26/run.sh
 node --check docs/demo-shim.js
 node --check docs/demo-data.js
 ```

@@ -36,7 +36,14 @@ import runpod_gpu
 
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_BENCH = pathlib.Path(os.environ.get("KILN_BENCH_DIR", str(pathlib.Path.home() / "bench")))
-SWE26_DIR = pathlib.Path(os.environ.get("KILN_SWE26_DIR", str(DEFAULT_BENCH / "swe26")))
+BUNDLED_SWE26 = HERE / "bench" / "swe26"
+_env_swe26 = os.environ.get("KILN_SWE26_DIR", "").strip()
+if _env_swe26:
+    SWE26_DIR = pathlib.Path(_env_swe26).expanduser()
+elif (DEFAULT_BENCH / "swe26").exists():
+    SWE26_DIR = DEFAULT_BENCH / "swe26"
+else:
+    SWE26_DIR = BUNDLED_SWE26
 TRAIN_DIR = pathlib.Path(os.environ.get("KILN_TRAIN_DIR", str(DEFAULT_BENCH / "swe26-train")))
 COLABLLM_SCRIPTS = pathlib.Path(os.environ.get("KILN_COLAB_SCRIPTS", str(pathlib.Path.home() / "ColabLLM" / "scripts")))
 COLAB_BIN = pathlib.Path(os.environ.get("KILN_COLAB_BIN", str(pathlib.Path.home() / ".local" / "bin" / "colab")))

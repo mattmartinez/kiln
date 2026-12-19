@@ -1,0 +1,252 @@
+{
+  "version": 1,
+  "vendor_packages": {
+    "vendor_sympy": [
+      "mpmath",
+      "pytest",
+      "pluggy",
+      "iniconfig"
+    ],
+    "vendor_nx": [
+      "numpy",
+      "pytest",
+      "pluggy",
+      "iniconfig"
+    ],
+    "vendor_mypy": [
+      "mypy-extensions",
+      "typing-extensions",
+      "pathspec",
+      "librt",
+      "ast-serialize",
+      "pytest",
+      "pluggy",
+      "iniconfig",
+      "filelock",
+      "psutil"
+    ],
+    "vendor_django": [
+      "asgiref",
+      "sqlparse"
+    ]
+  },
+  "core_tasks": [
+    "swe26_sympy_cse",
+    "swe26_sympy_polycyclic",
+    "swe26_sympy_heurisch",
+    "swe26_nx_arborescence",
+    "swe26_mypy_narrow_lkv",
+    "swe26_django_annot_transform"
+  ],
+  "stretch_tasks": [
+    "swe26_sympy_subs"
+  ],
+  "tasks": {
+    "swe26_sympy_cse": {
+      "repo": "sympy/sympy",
+      "pr": 31614,
+      "merged_date": "2026-12-11",
+      "pr_title": "simplify: preserve binding scopes during CSE",
+      "parent_commit": "a5d042884184bfd9a7da154a0c350974b2a5e583",
+      "merge_commit": "1a7b9a2e8e5ae5322c6fd1ba94640ac66b91a3fe",
+      "files": [
+        "sympy/simplify/cse_main.py",
+        "sympy/simplify/tests/test_cse.py",
+        "sympy/utilities/tests/test_lambdify.py"
+      ],
+      "vendor": "vendor_sympy",
+      "test_files": [
+        "sympy/simplify/tests/test_cse.py",
+        "sympy/utilities/tests/test_lambdify.py"
+      ],
+      "test_cmd": [
+        "python3",
+        "-c",
+        "import sys; sys.path[:0]=['.vendor','.']; from sympy.testing.runtests import test; ok = test('sympy/simplify/tests/test_cse.py', 'sympy/utilities/tests/test_lambdify.py', subprocess=False); sys.exit(0 if ok else 1)"
+      ],
+      "use_django_runtests": null,
+      "pythonpath": [
+        ".vendor",
+        "."
+      ],
+      "task_md": "# Bug Report: `cse()` and `lambdify(..., cse=True)` extract subexpressions across bound-variable scopes\n\n## Problem\n\nCommon subexpression elimination (`sympy.cse`) and `sympy.lambdify(..., cse=True)` currently break\nscoping for expressions that introduce bound variables (such as `Sum`, `Integral`, `Product`,\n`Subs`, `Lambda`, etc.).\n\nFor example, when lambdifying a `Sum` with `cse=True`:\n\n```python\nimport sympy as sy\n\nx = sy.Symbol('x', real=True)\ne = sy.Symbol('e', real=True, positive=True)\ni = sy.Symbol('i', integer=True)\niMax = sy.Symbol('i_m', integer=True, positive=True)\nxOfI = sy.Indexed('x', i)\n\ns = sy.Sum(xOfI + e*sy.sin(xOfI) + (e*sy.sin(xOfI))**2, (i, 1, iMax))\ncallback = sy.lambdify([x, e, iMax], s, cse=True)\ncallback([5, 6, 7, 8, 9], 0.01, 4)  # fails: extracts terms depending on bound variable `i`!\n```\n\n## Expected Behavior\n\n1. Subexpressions that depend on a binding node's bound variable(s) must **not** be hoisted outside\n   that binding scope by `cse` (nor extracted out of `Sum` / `Integral` / `Subs` / `Lambda` bodies\n   into top-level CSE replacements).\n2. Free subexpressions \u2014 including identical subexpressions appearing outside the binding scope,\n   subexpressions inside a `Sum`/`Integral` that do **not** depend on its bound variables, and free\n   evaluation limits/points (for example, the upper/lower limits of a `Sum`, the point/evaluation\n   arguments of `Subs`, and an `Integral` limit's own evaluation bounds where inner limits bind the\n   integrand and preceding limits but not their own bounds) \u2014 should still participate properly in\n   CSE without confusing bound variables with identically named free variables outside the scope.\n3. Repeated or shadowed bound variables (e.g. nested `Sum`/`Integral` or `Integral` with repeated\n   integration variables) and `lambdify(..., cse=True)` over expressions with bound variables must\n   produce mathematically equivalent results.\n\n## Running Tests Offline\n\nThis checkout includes pure-Python dependencies under `.vendor/`. Run tests with:\n```bash\nPYTHONPATH=.vendor:. python3 -c \"from sympy.testing.runtests import test; assert test('sympy/simplify/tests/test_cse.py', 'sympy/utilities/tests/test_lambdify.py', subprocess=False)\"\n```\n"
+    },
+    "swe26_sympy_polycyclic": {
+      "repo": "sympy/sympy",
+      "pr": 31728,
+      "merged_date": "2026-12-14",
+      "pr_title": "Improve free-group word operations and correct polycyclic collection",
+      "parent_commit": "f689572755392836b112f8e2cd9573900bd07d71",
+      "merge_commit": "2ab88a235492ff3805a1fc2fe033147df403a78c",
+      "files": [
+        "sympy/combinatorics/free_groups.py",
+        "sympy/combinatorics/pc_groups.py",
+        "sympy/combinatorics/perm_groups.py",
+        "sympy/combinatorics/tests/test_free_groups.py",
+        "sympy/combinatorics/tests/test_pc_groups.py"
+      ],
+      "vendor": "vendor_sympy",
+      "test_files": [
+        "sympy/combinatorics/tests/test_pc_groups.py"
+      ],
+      "test_cmd": [
+        "python3",
+        "-c",
+        "import sys; sys.path[:0]=['.vendor','.']; from sympy.testing.runtests import test; ok = test('sympy/combinatorics/tests/test_pc_groups.py', 'sympy/combinatorics/tests/test_free_groups.py', subprocess=False); sys.exit(0 if ok else 1)"
+      ],
+      "use_django_runtests": null,
+      "pythonpath": [
+        ".vendor",
+        "."
+      ],
+      "task_md": "# Bug Report: `PolycyclicGroup` / `collector.collected_word` drops permutation data and mishandles power relations / redundant generators\n\n## Problem\n\n`collector.collected_word(word)` is supposed to return a collected word in the polycyclic\npresentation representing the exact same group element as `word`. In `SymmetricGroup(4)` (and other\npolycyclic groups), feeding certain valid words \u2014 especially negative powers like `gens[2] ** -2` \u2014\nreturns the identity word `()` even though the original word represents a nontrivial permutation:\n\n```python\nfrom sympy.combinatorics import free_group\nfrom sympy.combinatorics.permutations import Permutation\nfrom sympy.combinatorics.named_groups import SymmetricGroup\n\nG = SymmetricGroup(4)\npc_group = G.polycyclic_group()\ncollector = pc_group.collector\npcgs = collector.pcgs\nF, *gens = free_group(','.join([f'x{i}' for i in range(len(pcgs))]))\n\nword = gens[2] ** -2\n\ndef perm_from_word(w):\n    perm = Permutation()\n    for sym, exp in w.array_form:\n        perm *= pcgs[int(sym.name[1:])] ** exp\n    return perm\n\ncollected = collector.collected_word(word)\nassert perm_from_word(collected) == perm_from_word(word)  # FAILS!\n```\n\nAdditionally, polycyclic group construction and collection must handle non-trivial power relations\n(including negative exponents) and presentations where the derived/polycyclic series has redundant\ngenerators cleanly without dropping elements or corrupting the collected normal form.\n\n## Running Tests Offline\n\nThis checkout includes pure-Python dependencies under `.vendor/`. Run tests with:\n```bash\nPYTHONPATH=.vendor:. python3 -c \"from sympy.testing.runtests import test; assert test('sympy/combinatorics/tests/test_pc_groups.py', 'sympy/combinatorics/tests/test_free_groups.py', subprocess=False)\"\n```\n"
+    },
+    "swe26_sympy_heurisch": {
+      "repo": "sympy/sympy",
+      "pr": 31637,
+      "merged_date": "2026-12-11",
+      "pr_title": "Improve the rationality gate and generator selection in heurisch (#31637)",
+      "parent_commit": "65ee0389b4d208d6c7abd3545b982ae4ae9ee05f",
+      "merge_commit": "a5d042884184bfd9a7da154a0c350974b2a5e583",
+      "files": [
+        "sympy/integrals/heurisch.py",
+        "sympy/integrals/tests/test_heurisch.py"
+      ],
+      "vendor": "vendor_sympy",
+      "test_files": [
+        "sympy/integrals/tests/test_heurisch.py"
+      ],
+      "test_cmd": [
+        "python3",
+        "-c",
+        "import sys; sys.path[:0]=['.vendor','.']; from sympy.testing.runtests import test; ok = test('sympy/integrals/tests/test_heurisch.py', subprocess=False); sys.exit(0 if ok else 1)"
+      ],
+      "use_django_runtests": null,
+      "pythonpath": [
+        ".vendor",
+        "."
+      ],
+      "task_md": "# Bug Report: `heurisch` rationality gate and generator selection fails on derivatives of undefined functions\n\n## Problem\n\nSymPy's heuristic Risch integrator (`sympy.integrals.heurisch.heurisch`) fails to integrate\nelementary derivatives of expressions involving undefined functions `f(x)` and `g(x)` and accepts\ninvalid generator mappings whose numerators are not polynomial in the chosen generators.\n\nFor example:\n\n```python\nfrom sympy import Function, Symbol, diff, log, sin, sqrt\nfrom sympy.integrals.heurisch import heurisch\n\nx = Symbol('x')\nf = Function('f')(x)\ng = Function('g')(x)\ndf = diff(f, x)\n\nheurisch(f*df, x)              # Expected: f**2/2\nheurisch(f**2*df, x)           # Expected: f**3/3\nheurisch(df/f, x)              # Expected: log(f)\nheurisch(x*df + f, x)          # Expected: x*f\nheurisch(df**2, x)             # Expected: None\n\nfor F in (f*sin(x), f*g, f/g, f/(1 + g**2), g*sin(f), sqrt(1 + f**2)):\n    assert heurisch(F.diff(x), x) == F\n```\n\n## Expected Behavior\n\n1. Fix the rationality check and candidate generator selection in `heurisch` so that both\n   numerators and denominators are validated properly as polynomials in the generators, and\n   generators needed only to express the integrand (such as derivatives of undefined functions) do\n   not pollute or defeat the antiderivative trial space.\n2. All of the derivatives of undefined function expressions above (including products, quotients,\n   compositions, and algebraic roots of `f(x)`, `g(x)`, and elementary functions) must integrate back\n   to `F`, while non-integrable forms such as `diff(f(x), x)**2` return `None`.\n3. All existing tests in `sympy/integrals/tests/test_heurisch.py` must pass without slow regressions.\n\n## Running Tests Offline\n\nThis checkout includes pure-Python dependencies under `.vendor/`. Run tests with:\n```bash\nPYTHONPATH=.vendor:. python3 -c \"from sympy.testing.runtests import test; assert test('sympy/integrals/tests/test_heurisch.py', subprocess=False)\"\n```\n"
+    },
+    "swe26_nx_arborescence": {
+      "repo": "networkx/networkx",
+      "pr": 8979,
+      "merged_date": "2026-12-13",
+      "pr_title": "Fix false negative in minimum and maximum spanning arborescence (fixes #8964)",
+      "parent_commit": "d0e6fafb92f35f7171f7c16cc5063f425562ae4e",
+      "merge_commit": "78192bab48d7ddd56da50d5b6e9884c19867cdd5",
+      "files": [
+        "networkx/algorithms/tree/branchings.py",
+        "networkx/algorithms/tree/tests/test_branchings.py"
+      ],
+      "vendor": "vendor_nx",
+      "test_files": [
+        "networkx/algorithms/tree/tests/test_branchings.py"
+      ],
+      "test_cmd": [
+        "python3",
+        "-m",
+        "pytest",
+        "--noconftest",
+        "-o",
+        "addopts=",
+        "networkx/algorithms/tree/tests/test_branchings.py",
+        "-q"
+      ],
+      "use_django_runtests": null,
+      "pythonpath": [
+        ".vendor",
+        "."
+      ],
+      "task_md": "# Bug Report: `minimum_spanning_arborescence` and `maximum_spanning_arborescence` fail to find existing spanning arborescences\n\n## Problem\n\nOn directed graphs that clearly possess a spanning arborescence, `nx.minimum_spanning_arborescence`\nincorrectly raises `NetworkXException: No minimum spanning arborescence in G.` (and\n`nx.maximum_spanning_arborescence` fails similarly on the negated weights):\n\n```python\nimport networkx as nx\n\nE = [\n    (0, 1, 1.0), (0, 2, 10.0), (0, 4, 1.0), (1, 4, 10.0),\n    (2, 4, 0.4), (3, 1, 10.0), (4, 0, 1.0),\n]\nG = nx.DiGraph()\nG.add_weighted_edges_from(E)\n\n# Unique spanning arborescence exists: 3->1, 1->4, 4->0, 0->2 (total weight 31.0)\nnx.minimum_spanning_arborescence(G)   # raises NetworkXException!\n\nH = nx.DiGraph()\nH.add_weighted_edges_from((u, v, -w) for u, v, w in E)\nnx.maximum_spanning_arborescence(H)   # raises NetworkXException!\n```\n\n## Expected Behavior\n\n1. `minimum_spanning_arborescence` and `maximum_spanning_arborescence` must find the optimal\n   spanning arborescence whenever one exists \u2014 even when graphs have large weight disparities,\n   negative weights, extreme edge weights, or non-spanning higher-weight branchings that would\n   otherwise defeat an insufficient constant weight shift.\n2. Edge cases such as edgeless graphs (`0` nodes, `1` node, `>= 2` isolated nodes) must continue to\n   be handled cleanly without crashing or returning invalid arborescences.\n\n## Running Tests Offline\n\nThis checkout includes `pytest` under `.vendor/`. Run the branching tests via:\n```bash\nPYTHONPATH=.vendor:. python3 -m pytest --noconftest -o addopts=\"\" networkx/algorithms/tree/tests/test_branchings.py -q\n```\n"
+    },
+    "swe26_mypy_narrow_lkv": {
+      "repo": "python/mypy",
+      "pr": 22582,
+      "merged_date": "2026-12-03",
+      "pr_title": "Narrow types only if they match after removing last known values (#22582)",
+      "parent_commit": "d91af48fccf0678deb5cd3b922034019a0509e7c",
+      "merge_commit": "6e41e625d30c79e37b8a79435942fa4ec13fd015",
+      "files": [
+        "mypy/checkexpr.py",
+        "test-data/unit/check-inference-context.test"
+      ],
+      "vendor": "vendor_mypy",
+      "test_files": [
+        "test-data/unit/check-inference-context.test"
+      ],
+      "test_cmd": [
+        "python3",
+        "-m",
+        "pytest",
+        "-o",
+        "addopts=",
+        "-q",
+        "mypy/test/testcheck.py",
+        "-k",
+        "check-inference-context.test"
+      ],
+      "use_django_runtests": null,
+      "pythonpath": [
+        ".vendor",
+        "."
+      ],
+      "task_md": "# Bug Report: Generic type narrowing fails on expressions matching expected type only via last-known literal values\n\n## Problem\n\nWhen inferring a generic type parameter from an expression (such as a list of enum-literal tuples)\nagainst an expected context type (such as `Sequence[tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | ...]`),\nmypy currently narrows the inferred type parameter prematurely using last-known values (`Literal`),\nand then fails type-checking once last-known values are erased:\n\n```python\nfrom enum import Enum, auto\nfrom typing import Literal, Sequence\n\nclass Color(Enum):\n    RED = auto()\n    BLUE = auto()\n\nclass Shape(Enum):\n    CIRCLE = auto()\n    TRIANGLE = auto()\n    SQUARE = auto()\n\nPair = tuple[Literal[Color.RED], Literal[Shape.CIRCLE]] | tuple[Literal[Color.BLUE], Literal[Shape.TRIANGLE]]\n\ndef consume(pairs: Sequence[Pair]) -> None:\n    pass\n\nconsume([(Color.BLUE, Shape.TRIANGLE)])  # Unexpected type error!\n```\n\n## Expected Behavior\n\n1. Generic type narrowing during two-sided / contextual type inference must only narrow to a type\n   if it still matches the expected context after removing last-known values (so list/container\n   literals of enum/literal tuples retain the expected `Literal` element types instead of being\n   narrowed to `tuple[Color, Shape]` and rejected).\n2. All existing inference-context tests must continue to pass without regressions.\n\n## Running Tests Offline\n\nThis checkout includes mypy's runtime and test dependencies under `.vendor/`. Run the relevant\ntype-checker tests offline with:\n```bash\nPYTHONPATH=.vendor:. python3 -m pytest -o addopts=\"\" -q mypy/test/testcheck.py -k \"check-inference-context.test\"\n```\n"
+    },
+    "swe26_django_annot_transform": {
+      "repo": "django/django",
+      "pr": 21922,
+      "merged_date": "2026-11-05",
+      "pr_title": "Fixed #37330 -- Fixed QuerySet.values() crash with an annotation transform.",
+      "parent_commit": "368bef0b2e7a8b74b417af5bb8427758b9e3876a",
+      "merge_commit": "8e3dec67c42f1557fe0ecb11b620ed707b01f498",
+      "files": [
+        "django/db/models/sql/query.py",
+        "tests/annotations/tests.py"
+      ],
+      "vendor": "vendor_django",
+      "test_files": [
+        "tests/annotations/tests.py"
+      ],
+      "test_cmd": null,
+      "use_django_runtests": "annotations",
+      "pythonpath": [
+        ".vendor",
+        "."
+      ],
+      "task_md": "# Bug Report: `values()` / `values_list()` crashes or mishandles transforms over unbound annotation fields and aliases\n\n## Problem\n\nCalling `values(\"published__year\")` or `values_list(\"published__year\")` on an annotation whose\n`output_field` is not attached to a model (for example `Value(..., output_field=DateField())`,\n`ExpressionWrapper(..., output_field=DateField())`, or `TruncMonth(\"pubdate\")`) currently crashes\nwith `AttributeError: 'DateField' object has no attribute 'model'`, even though transforms work on\nannotations backed by a plain `F(\"pubdate\")` model field:\n\n```python\nBook.objects.annotate(\n    constant=Value(datetime.date(2026, 1, 1), output_field=DateField())\n).values(\"constant__year\")\n# AttributeError: 'DateField' object has no attribute 'model'\n```\n\n## Expected Behavior\n\n1. Selecting a transform over an annotation alias via `values()` / `values_list()` \u2014 including\n   unbound annotations (`Value`, `ExpressionWrapper`, `TruncMonth`), annotations referencing related\n   fields (`F(\"publisher__name\")`), grouped aggregations (`.values(\"published__year\").annotate(...)`),\n   and chained `.values()` calls \u2014 must resolve and return the transformed values cleanly.\n2. An unsupported transform over an annotation alias (e.g. `published__not_a_transform`) must raise\n   a standard `FieldError` reporting the unsupported lookup instead of crashing while building the\n   column.\n3. Unpromoted `.alias(...)` references (including transforms over them like\n   `alias(published=...).values(\"published__year\")`), annotations masked/excluded by a prior\n   `values()`/`values_list()` call, and aliases whose own name contains `__` (e.g. `pub__date`)\n   must preserve Django's standard `FieldError` messages and selection semantics.\n4. All existing tests in the `annotations` test app must pass.\n\n## Running Tests Offline\n\nThis checkout includes `asgiref` and `sqlparse` under `.vendor/`. Run the annotations tests offline:\n```bash\nPYTHONPATH=.vendor:. python3 -B tests/runtests.py annotations --parallel=1 -v 1\n```\n"
+    },
+    "swe26_sympy_subs": {
+      "repo": "sympy/sympy",
+      "pr": 31560,
+      "merged_date": "2026-12-08",
+      "pr_title": "core: distinguish bound and free occurrences in Subs",
+      "parent_commit": "2592b975e42b0f54aae8ecb17dded870af7f283e",
+      "merge_commit": "18a7d317165ca1cd42e5175b6db796b0c5598d4b",
+      "files": [
+        "sympy/core/basic.py",
+        "sympy/core/function.py",
+        "sympy/core/tests/test_function.py",
+        "sympy/core/traversal.py",
+        "sympy/polys/polytools.py",
+        "sympy/polys/tests/test_polytools.py"
+      ],
+      "vendor": "vendor_sympy",
+      "test_files": [
+        "sympy/core/tests/test_function.py",
+        "sympy/polys/tests/test_polytools.py"
+      ],
+      "test_cmd": [
+        "python3",
+        "-c",
+        "import sys; sys.path[:0]=['.vendor','.']; from sympy.testing.runtests import test; ok = test('sympy/core/tests/test_function.py', 'sympy/polys/tests/test_polytools.py', subprocess=False); sys.exit(0 if ok else 1)"
+      ],
+      "use_django_runtests": null,
+      "pythonpath": [
+        ".vendor",
+        "."
+      ],
+      "task_md": "# Bug Report: `Subs` confuses bound and free variable occurrences in `has_free`, `as_dummy`, and `as_independent`\n\n## Problem\n\n`sympy.Subs` currently mishandles bound vs free occurrences of variables when a substituted variable\nalso appears in the replacement point (or across sequential multi-variable `Subs` tuples):\n\n```python\nfrom sympy import Symbol, Subs, Integral\n\nx, y = Symbol('x'), Symbol('y')\ns = Subs(x**2, x, 2*x)\nt = Subs(x**2, x, 2*y)\nu = Subs(y**2, y, 2*x)\n\n[e.has_free(x) for e in (s, t, u)]\n# Actual:   [False, True, False]\n# Expected: [True, False, True]\n\ns.as_dummy()\n# Actual:   Subs(_0**2, _0, 2*_0)   (incorrectly renames the free `x` in the point!)\n# Expected: Subs(_0**2, _0, 2*x)\n\nIntegral(s, (x, 0, 1)).as_dummy().doit()\n# Actual:   4*_1**2\n# Expected: 4/3\n```\n\n## Expected Behavior\n\n1. `has_free`, `has_xfree`, `free_symbols`, and `as_independent` must accurately distinguish bound\n   occurrences inside `Subs.expr` from free occurrences in `Subs.point` \u2014 including sequential\n   multi-variable `Subs` where earlier replacement points may reference variables bound by later\n   entries (e.g., `Subs(x + y, (x, y), (a + y, b))` has `free_symbols == {a, b}`, whereas\n   `Subs(x + y, (y, x), (b, a + y))` has `free_symbols == {a, b, y}` and `has_free(y) is True`).\n2. `as_dummy()` on `Subs` (and expressions containing `Subs`, such as `Integral(Subs(...), ...)`)\n   must rename only bound occurrences without renaming free occurrences in the point, preserving\n   `e.as_dummy().free_symbols == e.free_symbols` and `e.as_dummy().doit() == e.doit()`.\n3. Existing permissive renaming behavior of `Subs._eval_subs` (such as `Subs(x, x, 2*x).subs(x, y)`)\n   and compound substitution patterns (e.g. `Subs(sin(y**2), y**2, 1)`) must remain consistent and\n   safe without breaking polynomial/core tests.\n\n## Running Tests Offline\n\nThis checkout includes pure-Python dependencies under `.vendor/`. Run tests with:\n```bash\nPYTHONPATH=.vendor:. python3 -c \"from sympy.testing.runtests import test; assert test('sympy/core/tests/test_function.py', 'sympy/polys/tests/test_polytools.py', subprocess=False)\"\n```\n"
+    }
+  }
+}
