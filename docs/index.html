@@ -425,6 +425,22 @@ meter::-moz-meter-bar{background:var(--muted)}
 .distribution strong{text-align:right}
 .cell{font-weight:700}
 .cell.gained{color:var(--green);border-color:var(--green)}
+.val-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(28px,1fr));gap:4px;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--surface)}
+.val-cell{display:grid;place-items:center;height:26px;font-size:12px;font-weight:700;border:1px solid var(--border);background:var(--bg);color:var(--quiet)}
+.val-cell.pass{background:var(--pass-fill);border-color:#255236;color:var(--green)}
+.val-cell.fail{background:#2c1613;border-color:#78413b;color:var(--red)}
+.val-cell.running{background:var(--card);border-color:var(--text);color:var(--text)}
+.val-active{display:grid;grid-template-columns:minmax(0,1fr);border-bottom:1px solid var(--border)}
+.val-worker{padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--surface)}
+.val-think{margin:0;padding:8px 10px;background:var(--bg);border:1px solid var(--hair);font-size:12px;color:var(--muted);line-height:1.45;max-height:7.5em;overflow:auto}
+.val-log-wrap{display:flex;flex-direction:column;border-top:1px solid var(--border);min-width:0}
+#val-log{max-height:240px}
+#val-log .event:first-child{background:var(--card);color:var(--text);box-shadow:inset 2px 0 var(--muted)}
+#val-table-wrap{max-height:300px}
+@container(min-width:860px){
+  .val-active{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr)}
+  .val-log-wrap{border-top:0;border-left:1px solid var(--border)}
+}
 .case-label{white-space:nowrap}
 .pair .score{white-space:nowrap}
 .pair option{color:var(--text)}
@@ -966,6 +982,45 @@ label.device .num:last-child{grid-column:-2}
     </div>
   </section>
   <section class="stack" id="exam" hidden>
+    <div class="panel" id="val-live" hidden>
+      <div class="split pad">
+        <div><span class="eyebrow" id="val-eyebrow">Active exam</span><h2 id="val-title"></h2></div>
+        <div class="row tight">
+          <div class="provider-tabs" id="exam-suite-tabs" hidden>
+            <button type="button" class="provider-tab" id="exam-tab-live" data-exam-suite="live" aria-pressed="true"><strong>swe26</strong><small id="exam-tab-live-st"></small></button>
+            <button type="button" class="provider-tab" id="exam-tab-val" data-exam-suite="val" aria-pressed="false"><strong>swe26-val</strong><small id="exam-tab-val-st"></small></button>
+          </div>
+          <span class="small" id="val-age"></span>
+          <button type="button" id="val-open-log" hidden>Open raw log</button>
+        </div>
+      </div>
+      <div class="req-progress" id="val-progress" role="progressbar" aria-label="Validation exam progress" hidden><div></div></div>
+      <div class="req-metrics" id="val-metrics">
+        <div><span class="eyebrow">Progress</span><strong id="val-m1">—</strong></div>
+        <div><span class="eyebrow">Solved</span><strong id="val-m2">—</strong></div>
+        <div><span class="eyebrow" id="val-m3-lbl">Baseline</span><strong id="val-m3">—</strong></div>
+        <div><span class="eyebrow">Current bug</span><strong id="val-m4">—</strong></div>
+      </div>
+      <div class="val-strip" id="val-strip" aria-label="Per-bug validation status"></div>
+      <div class="val-active" id="val-active-box" hidden>
+        <div class="val-worker">
+          <div class="split"><strong id="val-cur-bug"></strong><span class="eyebrow good" id="val-cur-phase"></span></div>
+          <p class="small" id="val-cur-title"></p>
+          <div class="small" id="val-cur-stats"></div>
+          <p class="val-think" id="val-cur-think"></p>
+        </div>
+        <div class="val-log-wrap">
+          <div class="split req-log-head"><span class="eyebrow">Live worker activity</span><span class="small">Newest first</span></div>
+          <div id="val-log" tabindex="0" class="log" aria-label="Live validation worker events, newest first"></div>
+        </div>
+      </div>
+      <details id="val-breakdown" class="vm-log-fold">
+        <summary id="val-breakdown-summary">Per-bug validation scorecard</summary>
+        <div class="scroll" id="val-table-wrap">
+          <table aria-label="Validation exam bugs"><thead><tr><th>Bug</th><th>Result</th><th>Baseline</th><th class="num">Turns</th><th class="num">Time</th><th class="num">Trace</th></tr></thead><tbody id="val-rows"></tbody></table>
+        </div>
+      </details>
+    </div>
     <div class="panel" id="comparison" hidden>
       <div id="pair" class="pair">
         <span class="eyebrow pair-head">Exam run</span><span class="eyebrow pair-head">Solved</span>
@@ -1389,14 +1444,28 @@ $('proceed').onclick=async()=>{
 };
 
 const logNames={train:'Active training',runpod_train:'RunPod training',runpod_vm:'RunPod request',g4_train:'Colab training',colab_vm:'Colab request',colabllm:'ColabLLM',collect_batch:'Teacher batch',collect_proxy:'API retries',harvest:'Harvest'};
+function activeExamState() {
+  const live=state?.exam?.live, val=state?.exam?.validation;
+  return live?.active ? live : val?.active ? val : null;
+}
 function openRaw(source) {
   const list={...logNames};
+  const lw=state.exam?.live?.active_worker;
+  if(lw) list['exam:'+workerKey(lw)]=`Final exam · ${examTaskName(lw)}`;
+  const vw=state.exam?.validation?.active_worker;
+  if(vw) list['val:'+workerKey(vw)]=`Validation · ${examTaskName(vw)}`;
   for(const w of state.collect.active_workers) list['worker:'+workerKey(w)]=`${shortId(w.task)} · ${teacherName(w)}`;
   $('log-source').replaceChildren(...Object.entries(list).map(([k,v])=>new Option(v,k)));
   $('log-source').value=list[source]?source:'train';
   $('raw').showModal();loadLogs('raw-log',$('log-source').value);
 }
-$('logs-open').onclick=()=>{if(state)openRaw(step==='harvest'?'harvest':step==='collect'?'collect_batch':step==='compute'?(computeProvider==='runpod'?(state.managed.runpod_vm?.running?'runpod_vm':'runpod_train'):'colab_vm'):(state.train?.log_source||'train'));};
+$('logs-open').onclick=()=>{
+  if(!state)return;
+  const ex=activeExamState();
+  const ew=ex?.active_worker;
+  const pref=ex?.log_prefix||(ex?.suite==='swe26'?'exam':'val');
+  openRaw(step==='harvest'?'harvest':step==='collect'?'collect_batch':step==='exam' && ew?`${pref}:${workerKey(ew)}`:step==='compute'?(computeProvider==='runpod'?(state.managed.runpod_vm?.running?'runpod_vm':'runpod_train'):'colab_vm'):(state.train?.log_source||'train'));
+};
 $('log-source').onchange=e=>loadLogs('raw-log',e.target.value);
 function logRow(line,raw) {
   const row=document.createElement('div');row.className='event';row.line=line;
@@ -1445,6 +1514,10 @@ function logRow(line,raw) {
       };
     } catch {tag='GPU';message='Incomplete request event. See raw logs.';}
   } else if (/^\[(restore|kiln|v3_runpod)\]/.test(clean)) { tag='SESSION';cls='good'; }
+  else if (clean.startsWith('THINK ')) { tag='THINK';cls='muted';message=esc(clean.slice(6)); }
+  else if (clean.startsWith('ANSWER ')) { tag='ANSWER';cls='good';message=esc(clean.slice(7)); }
+  else if (/^(bash|edit|write|read|grep|glob|todo)\(/.test(clean)) { tag='TOOL '+clean.split('(',1)[0].toUpperCase();cls='warn'; }
+  else if (/^\[(bash|edit|write|read|grep|glob|todo)\]/.test(clean)) { tag='RESULT';cls='muted'; }
   else if (/error|fail|traceback|stopped|cancelled/i.test(clean)) {tag='CHECK';cls='danger';}
   row.innerHTML=`<b class="${cls}">${esc(tag)}</b><span>${raw?esc(line):message}</span>`;
   return row;
@@ -1457,7 +1530,7 @@ async function loadLogs(id,source) {
     if (box.token!==token) return;
     const tail=lines.slice(-90);
     if (!tail.length) tail.push(source==='colab_vm' && state.managed.colab_vm?.running?'Requesting GPU…':source==='runpod_vm' && state.managed.runpod_vm?.running?'Provisioning RunPod pod…':'No recorded events yet.');
-    const newestFirst=!raw && (id==='request-log' || id==='rp-log' || id==='run-log');
+    const newestFirst=!raw && (id==='request-log' || id==='rp-log' || id==='run-log' || id==='val-log');
     if (box.source!==source) {box.replaceChildren();box.source=source;}
     // Do not rotate a target out from under a keyboard or pointer user.
     if (!raw && box.querySelector('button:is(:focus,:hover)')) return;
@@ -1906,7 +1979,104 @@ function populatePair(rows,tasks) {
   }));
   comparePair();
 }
+let valBreakdownInit=false, examSuiteChoice='';
+function examTaskName(t) {
+  const id=t?.task||t?.id||'';
+  if(t?.repo && t?.pr) return `${t.repo} #${t.pr}`;
+  return caseDescriptions[id] || shortId(id) || id;
+}
+$('exam-suite-tabs').onclick=e=>{
+  const b=e.target.closest('button[data-exam-suite]');
+  if(!b)return;
+  examSuiteChoice=b.dataset.examSuite;
+  renderValidation();
+};
+function renderValidation() {
+  const live=state.exam?.live, val=state.exam?.validation;
+  const both=!!(live && val);
+  show('exam-suite-tabs',both);
+  if(both){
+    text('exam-tab-live-st',live.active?`${live.done}/${live.total} live`:`${live.passed}/${live.done}`);
+    $('exam-tab-live-st').classList.toggle('good',!!live.active);
+    text('exam-tab-val-st',val.active?`${val.done}/${val.total} live`:`${val.passed}/${val.done}`);
+    $('exam-tab-val-st').classList.toggle('good',!!val.active);
+  }
+  const pick=examSuiteChoice==='live' && live ? live : examSuiteChoice==='val' && val ? val : (live?.active ? live : val?.active ? val : live || val);
+  const v=pick;
+  show('val-live',!!v);
+  if(!v)return;
+  if(both){
+    $('exam-tab-live').setAttribute('aria-pressed',v===live);
+    $('exam-tab-val').setAttribute('aria-pressed',v===val);
+  }
+  const isFinal=v.suite==='swe26';
+  const logPrefix=v.log_prefix||(isFinal?'exam':'val');
+  const pct=v.total?100*v.done/v.total:null;
+  text('val-eyebrow',v.active?(isFinal?`Live final exam · ${v.suite}`:`Live validation exam · ${v.suite}`):(isFinal?`Partial final exam · ${v.suite}`:`Latest validation exam · ${v.suite}`));
+  text('val-title',`${v.model||'Student'} · ${v.run}`);
+  text('val-age',v.active?(v.etime?`Running ${v.etime}`:'Live'):v.done<v.total?`${v.done}/${v.total} partial`:'Complete');
+  const w=v.active_worker;
+  show('val-open-log',!!w);
+  if(w)$('val-open-log').onclick=()=>openRaw(`${logPrefix}:${workerKey(w)}`);
+  setBarProgress('val-progress',v.active || v.done<v.total ? pct : null);
+  text('val-m1',`${v.done} / ${v.total} bugs`);
+  const ratePct=v.done?Math.round(100*v.passed/v.done):0;
+  text('val-m2',v.done?`${v.passed} / ${v.done} (${ratePct}%)`:'0 solved');
+  const b=v.baseline;
+  const delta=b?v.passed-b.same_passed:null;
+  $('val-m2').classList.toggle('good',v.passed>0 && (delta==null || delta>=0));
+  text('val-m3-lbl',b?`vs ${b.run}`:'Baseline');
+  text('val-m3',b?`${delta>=0?'+':''}${delta} on same ${v.done} (${b.passed}/${b.done} total)`:'—');
+  $('val-m3').classList.toggle('good',delta!=null && delta>0);
+  $('val-m3').classList.toggle('danger',delta!=null && delta<0);
+  text('val-m4',w?`${examTaskName(w)} · ${w.phase}`:v.active?'Starting next bug…':v.done<v.total?'Stopped / partial':'Complete');
+  const strip=$('val-strip');
+  const stripSig=v.suite+'|'+v.run+'|'+v.tasks.map(t=>t.id+':'+t.status+':'+t.baseline_passed).join('|');
+  if(strip.dataset.sig!==stripSig){
+    strip.dataset.sig=stripSig;
+    strip.innerHTML=v.tasks.map(t=>{
+      const sym=t.status==='pass'?'✓':t.status==='fail'?'×':t.status==='running'?'▶':'·';
+      const bTxt=t.baseline_passed==null?'':t.baseline_passed?' · baseline: pass':' · baseline: fail';
+      const tip=`${examTaskName(t)} · ${t.status}${bTxt} · ${t.title}`;
+      return `<span class="val-cell ${t.status}" title="${esc(tip)}" aria-label="${esc(tip)}">${sym}</span>`;
+    }).join('');
+  }
+  show('val-active-box',!!w);
+  if(w){
+    text('val-cur-bug',`${examTaskName(w)} · ${w.lang||'python'}`);
+    text('val-cur-phase',w.age_s>90?`${w.phase} · quiet ${duration(w.age_s)}`:w.phase);
+    $('val-cur-phase').className=`eyebrow ${w.age_s>90?'warn':'good'}`;
+    text('val-cur-title',w.title||'');
+    text('val-cur-stats',`${w.turns} turns · ${w.tools} tools · ${num(w.out_tokens)} tok · ${duration(w.elapsed_s)} elapsed · updated ${w.age_s}s ago`);
+    text('val-cur-think',w.last_think||(w.last_tool?`Running ${w.last_tool} ${w.last_tool_args||''}`:'Waiting for next assistant event…'));
+    loadLogs('val-log',`${logPrefix}:${workerKey(w)}`);
+  }
+  if(!valBreakdownInit){
+    valBreakdownInit=true;
+    $('val-breakdown').open=!!(v.active || isFinal);
+  }
+  text('val-breakdown-summary',`Per-bug ${v.suite} scorecard (${v.passed} pass · ${v.failed} fail · ${Math.max(0,v.total-v.done)} remaining)`);
+  const rowsSig=v.suite+'|'+v.run+'|'+JSON.stringify(v.tasks.map(t=>[t.id,t.status,t.turns,t.secs,t.timed_out,t.baseline_passed,t.has_trace]));
+  const tbody=$('val-rows');
+  if(tbody.dataset.sig!==rowsSig){
+    tbody.dataset.sig=rowsSig;
+    tbody.innerHTML=v.tasks.map(t=>{
+      const resCls=t.status==='pass'?'good':t.status==='fail'?'danger':t.status==='running'?'warn':'muted';
+      const resTxt=t.status==='pass'?'Pass':t.status==='fail'?(t.timed_out?'Fail (timeout)':'Fail'):t.status==='running'?'Running':'Queued';
+      const baseTxt=t.baseline_passed==null?'—':t.baseline_passed?'Pass':'Fail';
+      const baseCls=t.baseline_passed?'good':'muted';
+      const deltaTag=t.status==='pass' && t.baseline_passed===false?' <span class="good">+</span>':t.status==='fail' && t.baseline_passed===true?' <span class="danger">−</span>':'';
+      const trBtn=t.has_trace?traceButton(t.id,'Read trace',{run:v.run,model:v.model}):t.status==='running' && w?`<button type="button" class="link" data-val-log="${esc(`${logPrefix}:${workerKey(w)}`)}">Live log</button>`:'—';
+      return `<tr><td><strong>${esc(examTaskName(t))}</strong><br><small>${esc(t.title)}</small></td><td class="${resCls}">${resTxt}${deltaTag}</td><td class="${baseCls}">${baseTxt}</td><td class="num">${t.turns??'—'}</td><td class="num">${t.secs!=null?duration(t.secs):'—'}</td><td class="num">${trBtn}</td></tr>`;
+    }).join('');
+  }
+}
+$('val-rows').onclick=e=>{
+  const btn=e.target.closest('[data-val-log]');
+  if(btn)openRaw(btn.dataset.valLog);
+};
 function renderExam() {
+  renderValidation();
   const {leaderboard:rows,core_tasks:tasks}=state.exam;
   if(changed('board',rows)) {
     populatePair(rows,tasks);
@@ -2531,6 +2701,7 @@ function render() {
   const {train:t,collect:c,curate:d,harvest:h,colab:g,managed}=state;
   const rp=rpState(), rpPods=rpActivePods();
   const rpReq=!!managed.runpod_vm?.running, colabReq=!!managed.colab_vm?.running;
+  const val=activeExamState(), evaluating=!!val;
   const gpu=awaitingGPU||colabReq||rpReq, training=t.status==='running', collecting=c.active||managed.collect?.running, harvesting=h.active||managed.harvest?.running;
   const q=state.compute, serving=q?.active;
   if(!providerPicked){
@@ -2540,8 +2711,8 @@ function render() {
     else if(rp.configured && (g.error || state.missing?.gpu)) computeProvider='runpod';
     else computeProvider=rp.configured?'runpod':'colab';
   }
-  const active=training?'train':gpu||serving?'compute':collecting?'collect':harvesting?'harvest':null;
-  step ||= training||demo||managed.collect?.running||managed.harvest?.running ? active||'train' : 'compute';
+  const active=training?'train':evaluating?'exam':gpu||serving?'compute':collecting?'collect':harvesting?'harvest':null;
+  step ||= training||evaluating||demo||managed.collect?.running||managed.harvest?.running ? active||'train' : 'compute';
   show('compute',step==='compute');
   show('provider-bar',step==='compute');
   show('sku-open',step==='compute' && computeProvider==='colab' && q);
@@ -2551,7 +2722,7 @@ function render() {
   const missing=state.missing||{};
   const prefActive=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
   const prefLabel=t.stage==='dpo'?'DPO':'SimPO';
-  const jobs=[rpReq && 'Provisioning RunPod',colabReq && 'Requesting Colab',serving && (q.stage==='ready'?'Serving model':'Model · '+q.stage),training && `Training${prefActive?' · '+prefLabel:''}${t.provider==='runpod'?' (RunPod)':''}`,collecting && 'Recording',harvesting && 'Finding bugs'].filter(Boolean);
+  const jobs=[rpReq && 'Provisioning RunPod',colabReq && 'Requesting Colab',serving && (q.stage==='ready'?'Serving model':'Model · '+q.stage),training && `Training${prefActive?' · '+prefLabel:''}${t.provider==='runpod'?' (RunPod)':''}`,evaluating && `Evaluating ${val.model||'student'} · ${val.done}/${val.total} (${val.passed} passed)`,collecting && 'Recording',harvesting && 'Finding bugs'].filter(Boolean);
   const stale=document.body.hasAttribute('data-stale');
   text('job-state',stale?'Status unknown':demo?.paused && (gpu||training)?'Replay paused':jobs.join(' + ')||'No jobs running');
   const balance=g.balance==null?'Balance unavailable':g.balance.toFixed(2)+' CU available';
@@ -2605,8 +2776,8 @@ function render() {
   if(step==='compute')$('gpu-action').setAttribute('aria-current','page');else $('gpu-action').removeAttribute('aria-current');
   $('gpu-action').disabled=awaitingGPU||stale;
   const workers=c.active_workers.length;
-  const counts=[harvesting?'Scanning':`${h.total} bugs`,collecting?(workers?`${workers} worker${workers===1?'':'s'}`:'Recording'):`${c.passed_runs} saved`,`${d.exported_count} packed`,training?(prefActive?`${prefLabel} ${t.simpo_step||0}/${t.simpo_total_steps}`:t.total_steps?`${t.current_step||0}/${t.total_steps}`:t.progress_pct!=null?`${Math.round(t.progress_pct)}%`:'Starting'):t.status==='completed'?'Complete':'Idle',`${state.exam.leaderboard.length} runs`];
-  const stagesRunning=[harvesting,collecting,false,training,false];
+  const counts=[harvesting?'Scanning':`${h.total} bugs`,collecting?(workers?`${workers} worker${workers===1?'':'s'}`:'Recording'):`${c.passed_runs} saved`,`${d.exported_count} packed`,training?(prefActive?`${prefLabel} ${t.simpo_step||0}/${t.simpo_total_steps}`:t.total_steps?`${t.current_step||0}/${t.total_steps}`:t.progress_pct!=null?`${Math.round(t.progress_pct)}%`:'Starting'):t.status==='completed'?'Complete':'Idle',evaluating?`${val.done}/${val.total}`:`${state.exam.leaderboard.length} runs`];
+  const stagesRunning=[harvesting,collecting,false,training,evaluating];
   stages.forEach((id,i)=>{
     const button=$('steps').children[i];
     button.tabIndex=id===step || (step==='compute' && i===0)?0:-1;
@@ -2732,8 +2903,14 @@ function render() {
       else if(!trainable && !gpu && !serving)next=action('Choose training GPU',()=>{selectStep('compute');});
     }
   } else {
-    title='Compare runs';
-    status=state.exam.leaderboard.length?'Select two recorded runs. Scores are not linked to the latest adapter.':'No complete exam yet. Apply an adapter, then run the external evaluation.';
+    if(evaluating){
+      title=`Evaluating ${val.model||'student'} · ${val.done} of ${val.total}`;
+      const b=val.baseline;
+      status=`${val.suite} (${val.run}) · ${val.passed} solved, ${val.failed} failed${b?` · Baseline ${b.run}: ${b.same_passed}/${val.done} on same bugs (${b.passed}/${b.done} total)`:''}. External CLI run.`;
+    } else {
+      title='Compare runs';
+      status=state.exam.leaderboard.length?'Select two recorded runs. Scores are not linked to the latest adapter.':'No complete exam yet. Apply an adapter, then run the external evaluation.';
+    }
   }
   const tgt=selectedTarget();
   const trainMissingKey=tgt?.backend==='runpod'?($('t-base').value+'_trainer'):$('t-base').value;
@@ -2743,13 +2920,13 @@ function render() {
     step==='train' && !running && (tgt?missing[trainMissingKey]:(!rp.configured && missing.gpu));
   show('try-demo',blocked && !stop);
   if (blocked) next=null;
-  text('phase',step==='compute'?`GPU compute · ${computeProvider==='runpod'?'RunPod':'Google Colab'}${demo?' · Replay':''}`:step==='exam'?`swe26 / ${state.exam.core_tasks.length} held-out bugs`:`0${stages.indexOf(step)+1} / ${stageNames[stages.indexOf(step)]}${demo?' · Replay':''}${demo?.paused && running?' paused':''}`);
+  text('phase',step==='compute'?`GPU compute · ${computeProvider==='runpod'?'RunPod':'Google Colab'}${demo?' · Replay':''}`:step==='exam'?(evaluating?`05 / ${val.suite} live`:`swe26 / ${state.exam.core_tasks.length} held-out bugs`):`0${stages.indexOf(step)+1} / ${stageNames[stages.indexOf(step)]}${demo?' · Replay':''}${demo?.paused && running?' paused':''}`);
   text('title',title);text('status',status);
   for(const [id,spec] of [['new-job',newJob],['next',next],['stop',stop]]){show(id,spec);if(spec){text(id,spec[0]);$(id).onclick=spec[1];}}
   show('pause',demo && running && step===active);text('pause',demo?.paused?'Resume replay':'Pause replay');
   const onComputeWithTrainBtn=step==='compute' && ((computeProvider==='runpod' && training && t.provider==='runpod') || (computeProvider==='colab' && training && t.provider!=='runpod'));
   show('follow',active && active!=='compute' && active!==step && !onComputeWithTrainBtn);$('follow').onclick=()=>selectStep(active);
-  text('follow',training?'View training':collecting?'View workers':'View harvest');
+  text('follow',training?'View training':evaluating?'View exam':collecting?'View workers':'View harvest');
   const pNow=prefActive?t.simpo_step:t.total_steps?t.current_step:t.progress_pct;
   const pTot=prefActive?t.simpo_total_steps:t.total_steps?t.total_steps:(t.progress_pct!=null?100:0);
   show('progress',training && step==='train' && pTot);

@@ -45,12 +45,15 @@ EXTERNAL_LOG_GLOB = os.environ.get("KILN_EXTERNAL_LOG_GLOB", "").strip()
 
 STATE_DIR = pathlib.Path(os.environ.get("KILN_STATE_DIR", str(pathlib.Path.home() / ".local" / "state" / "kiln")))
 TRAIN_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_TRAIN_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26-train")))
+VAL_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_VAL_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26-val")))
 SWE26_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26")))
 ADAPTERS_DIR = STATE_DIR / "adapters"
 LOGS_DIR = STATE_DIR / "logs"
 
 MANIFEST_PATH = TRAIN_DIR / "train_manifest.json"
 TRAIN_RESULTS_PATH = TRAIN_DIR / "train_results.jsonl"
+VAL_MANIFEST_PATH = TRAIN_DIR / "swe26_val_tasks.json"
+VAL_RESULTS_PATH = TRAIN_DIR / "swe26_val_results.jsonl"
 SWE26_RESULTS_PATH = SWE26_DIR / "results.jsonl"
 SWE26_MANIFEST_PATH = SWE26_DIR / "manifest.json"
 SFT_JSONL_PATH = pathlib.Path(
@@ -686,18 +689,20 @@ def _proc_running(cmd_substr: str) -> list[dict]:
     """Detect running local processes (both UI-launched and terminal-launched)."""
     out = []
     try:
-        p = subprocess.run(["ps", "-eo", "pid,etime,pcpu,pmem,args"], capture_output=True, text=True, timeout=3)
+        p = subprocess.run(["ps", "-eo", "pid,ppid,etime,pcpu,pmem,args"], capture_output=True, text=True, timeout=3)
         for ln in p.stdout.splitlines()[1:]:
             if cmd_substr in ln and "kiln/server.py" not in ln and "ps -eo" not in ln:
-                parts = ln.strip().split(None, 4)
-                if len(parts) >= 5:
-                    proc = {"pid": int(parts[0]), "etime": parts[1], "cpu": parts[2], "mem": parts[3]}
-                    if cmd_substr.endswith("collect.py"):
-                        # Extract only collector options, before truncation. A launch is not a model observation.
-                        options = dict(re.findall(r"(?:^|\s)--(model|label|run)(?:=|\s+)([^\s]+)", parts[4]))
+                parts = ln.strip().split(None, 5)
+                if len(parts) >= 6:
+                    proc = {"pid": int(parts[0]), "ppid": int(parts[1]), "etime": parts[2], "cpu": parts[3], "mem": parts[4]}
+                    if cmd_substr.endswith(("collect.py", "run_swe26_val.py")):
+                        # Extract only runner options, before truncation. A launch is not a model observation.
+                        options = dict(re.findall(r"(?:^|\s)--(model|label|run|limit-secs)(?:=|\s+)([^\s]+)", parts[5]))
                         proc.update(options)
+                    elif cmd_substr == "swe26/run.sh":
+                        proc["cmd"] = parts[5][:500]
                     elif cmd_substr != "run_train.sh":
-                        proc["cmd"] = parts[4][:180]
+                        proc["cmd"] = parts[5][:180]
                     out.append(proc)
     except Exception:
         pass
@@ -1091,15 +1096,16 @@ def _teacher_id(msg: dict) -> str:
     return model
 
 
-def _scan_active_workers(manifest_tasks: dict | None = None) -> list[dict]:
-    """Scan ~/.local/state/llm-eval/swe26-train/ for live actively-running omp task containers."""
+def _scan_active_workers(manifest_tasks: dict | None = None, state_root: pathlib.Path | None = None) -> list[dict]:
+    """Scan a state root (swe26-train or swe26-val) for live actively-running omp task containers."""
     workers = []
-    if not TRAIN_STATE_ROOT.exists():
+    root = state_root if state_root is not None else TRAIN_STATE_ROOT
+    if not root.exists():
         return workers
     mtasks = manifest_tasks if manifest_tasks is not None else _load_manifest_tasks()
     now = time.time()
     # Find task dirs whose stdout.jsonl was modified recently and lacks check.txt
-    for run_dir in sorted(TRAIN_STATE_ROOT.iterdir(), key=lambda p: p.stat().st_mtime if p.is_dir() else 0, reverse=True):
+    for run_dir in sorted(root.iterdir(), key=lambda p: p.stat().st_mtime if p.is_dir() else 0, reverse=True):
         if not run_dir.is_dir():
             continue
         for tdir in sorted(run_dir.iterdir()):
@@ -1272,7 +1278,9 @@ def _read_collect_state() -> dict:
 
     active_workers = _scan_active_workers(mtasks)
     collectors = _proc_running(str(TRAIN_DIR / "collect.py"))
-    active_procs = collectors + _proc_running("run_train.sh")
+    val_pids = {p["pid"] for p in _proc_running("run_swe26_val.py")}
+    train_sh_procs = [p for p in _proc_running("run_train.sh") if p.get("ppid") not in val_pids]
+    active_procs = collectors + train_sh_procs
     for worker in active_workers:
         if worker["model"]:
             continue
@@ -1451,7 +1459,386 @@ def _read_swe26_state() -> dict:
             "tasks": {t: bool(by_t[t]["passed"]) for t in core_tasks},
         })
     board.sort(key=lambda x: (-x["solved"], -(x["aa"] or 0), x["out_tokens"] if x["out_tokens"] is not None else math.inf))
-    return {"core_tasks": core_tasks, "leaderboard": board}
+    return {
+        "core_tasks": core_tasks,
+        "leaderboard": board,
+        "live": _read_swe26_live_state(rows, core_tasks),
+        "validation": _read_validation_state(),
+    }
+
+
+def _read_proc_cmdline(pid: int) -> list[str]:
+    try:
+        raw = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()
+        parts = [p.decode("utf-8", errors="replace") for p in raw.split(b"\x00")]
+        while parts and parts[-1] == "":
+            parts.pop()
+        return parts
+    except OSError:
+        return []
+
+
+def _read_proc_env_var(pid: int, name: str) -> str:
+    prefix = (name + "=").encode("utf-8")
+    try:
+        raw = pathlib.Path(f"/proc/{pid}/environ").read_bytes()
+        for entry in raw.split(b"\x00"):
+            if entry.startswith(prefix):
+                return entry[len(prefix):].decode("utf-8", errors="replace").strip()
+    except OSError:
+        pass
+    return ""
+
+
+def _parse_swe26_run_proc(proc: dict) -> tuple[int, list[str]] | None:
+    """Return (run_sh_index, argv) only for an actual swe26/run.sh process (never a bash -c wrapper)."""
+    pid = int(proc.get("pid") or 0)
+    argv = _read_proc_cmdline(pid) if pid > 0 else []
+    if not argv:
+        try:
+            argv = shlex.split(proc.get("cmd") or "")
+        except Exception:
+            argv = (proc.get("cmd") or "").split()
+    if not argv:
+        return None
+    base0 = os.path.basename(argv[0])
+    if argv[0] == "swe26/run.sh" or argv[0].endswith("/swe26/run.sh"):
+        return 0, argv
+    if base0 in ("bash", "sh", "dash", "zsh") and len(argv) >= 2:
+        # Skip shell wrappers like `bash -c '... swe26/run.sh ...'`
+        i = 1
+        while i < len(argv) and argv[i].startswith("-"):
+            if argv[i] in ("-c", "-lc", "-ec", "-euo"):
+                if "c" in argv[i]:
+                    return None
+                i += 2 if argv[i] == "-o" else 1
+            elif argv[i] == "-o":
+                i += 2
+            else:
+                if "c" in argv[i]:
+                    return None
+                i += 1
+        if i < len(argv) and (argv[i] == "swe26/run.sh" or argv[i].endswith("/swe26/run.sh")):
+            return i, argv
+    return None
+
+
+def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | None:
+    """Detect active or partial 6-bug swe26 final-exam runs from swe26/run.sh + SWE26_STATE_ROOT + results.jsonl."""
+    raw_swe_procs = _proc_running("swe26/run.sh")
+    swe_parsed: list[tuple[dict, int, list[str]]] = []
+    for p in raw_swe_procs:
+        parsed = _parse_swe26_run_proc(p)
+        if parsed is not None:
+            swe_parsed.append((p, parsed[0], parsed[1]))
+    # Prefer the deepest matching child process (not a parent of another matching process), highest PID first
+    parent_pids = {p.get("ppid") for p, _, _ in swe_parsed}
+    swe_parsed.sort(key=lambda item: (item[0].get("pid") in parent_pids, -(item[0].get("pid") or 0)))
+
+    swe_meta: dict[str, dict] = {}
+    if SWE26_MANIFEST_PATH.exists():
+        try:
+            sm = json.loads(SWE26_MANIFEST_PATH.read_text(encoding="utf-8"))
+            for tid, spec in (sm.get("tasks") or {}).items():
+                swe_meta[tid] = {
+                    "repo": spec.get("repo") or "",
+                    "pr": spec.get("pr"),
+                    "lang": spec.get("lang") or "python",
+                    "title": spec.get("pr_title") or spec.get("title") or tid,
+                }
+        except Exception:
+            pass
+
+    active_workers = _scan_active_workers(swe_meta, state_root=SWE26_STATE_ROOT)
+
+    # Group swe26/results.jsonl rows by (model, run), latest entry per task wins
+    by_run: dict[tuple[str, str], dict[str, dict]] = {}
+    run_order: list[tuple[str, str]] = []
+    for r in rows:
+        key = (str(r.get("model") or ""), str(r.get("run") or ""))
+        if not key[1]:
+            continue
+        if key not in by_run:
+            by_run[key] = {}
+            run_order.append(key)
+        by_run[key][str(r.get("task") or "")] = r
+
+    # Parse actual swe26/run.sh <model_arg> <run_name> [task1 ...]
+    valid_tasks = set(core_tasks) | set(swe_meta.keys())
+    proc_model = ""
+    proc_run = ""
+    proc_tasks: list[str] = []
+    proc_etime = ""
+    if swe_parsed:
+        proc, ridx, toks = swe_parsed[0]
+        proc_etime = proc.get("etime") or ""
+        rest = toks[ridx + 1:]
+        if len(rest) >= 1 and rest[0] != "auto":
+            proc_model = rest[0]
+        elif proc.get("pid"):
+            proc_model = _read_proc_env_var(int(proc["pid"]), "SWE26_MODEL_LABEL")
+        if len(rest) >= 2:
+            proc_run = rest[1]
+        if len(rest) >= 3:
+            seen_t: set[str] = set()
+            for t in rest[2:]:
+                if t in valid_tasks and t not in seen_t:
+                    proc_tasks.append(t)
+                    seen_t.add(t)
+
+    active_worker = active_workers[0] if active_workers else None
+    is_active = bool(swe_parsed or active_worker)
+
+    # Infer model/run if launched with `auto`
+    active_model = proc_model
+    active_run = proc_run
+    if active_worker:
+        wrun = active_worker.get("run") or ""
+        if active_run and wrun.endswith("_" + active_run):
+            active_model = active_model or wrun[: -(len(active_run) + 1)]
+        elif "_" in wrun and not active_run:
+            m_part, r_part = wrun.split("_", 1)
+            active_model = active_model or m_part
+            active_run = active_run or r_part
+        if not active_model and active_worker.get("model"):
+            wm = str(active_worker["model"])
+            active_model = wm.split("/", 1)[1] if "/" in wm else wm
+    if active_run and not active_model:
+        for mk, rk in reversed(run_order):
+            if rk == active_run and mk:
+                active_model = mk
+                break
+
+    # Decide focus run: active run first, else a partial (< 6/6) latest run in results.jsonl
+    focus_key: tuple[str, str] | None = None
+    if is_active and (active_run or active_model):
+        matched = next((k for k in reversed(run_order) if k[1] == active_run), None) if active_run else None
+        focus_key = matched or (active_model, active_run)
+    elif run_order:
+        last_k = run_order[-1]
+        done_core = sum(1 for t in core_tasks if t in by_run[last_k] and by_run[last_k][t].get("passed") is not None)
+        if 0 < done_core < len(core_tasks):
+            focus_key = last_k
+
+    if not focus_key:
+        return None
+
+    focus_map = by_run.get(focus_key, {})
+    task_order = list(proc_tasks) if proc_tasks else list(core_tasks)
+
+    # Pick best completed 6/6 baseline of the same family (prefer baseline/vanilla)
+    family = (focus_key[0] or "").lower().split("-", 1)[0]
+    complete_keys = [
+        k for k in run_order
+        if k != focus_key and all(t in by_run[k] and by_run[k][t].get("passed") is not None for t in core_tasks)
+    ]
+    base_key = (
+        next((k for k in reversed(complete_keys) if family and k[0].lower().startswith(family + "-") and any(w in (k[0] + " " + k[1]).lower() for w in ("baseline", "vanilla"))), None)
+        or next((k for k in reversed(complete_keys) if any(w in (k[0] + " " + k[1]).lower() for w in ("baseline", "vanilla"))), None)
+        or (complete_keys[-1] if complete_keys else None)
+    )
+    base_map = by_run.get(base_key, {}) if base_key else {}
+
+    active_tid = active_worker["task"] if active_worker else ""
+    run_dir_name = active_worker["run"] if active_worker else f"{focus_key[0]}_{focus_key[1]}"
+    task_rows = []
+    passed_cnt = 0
+    failed_cnt = 0
+    base_same_passed = 0
+    for tid in task_order:
+        rec = focus_map.get(tid)
+        brec = base_map.get(tid)
+        spec = swe_meta.get(tid) or {}
+        repo_full = spec.get("repo") or ""
+        repo_short = repo_full.split("/")[-1] if "/" in repo_full else repo_full
+        if rec and rec.get("passed") is not None:
+            st = "pass" if rec.get("passed") else "fail"
+            if rec.get("passed"):
+                passed_cnt += 1
+            else:
+                failed_cnt += 1
+            if brec and brec.get("passed"):
+                base_same_passed += 1
+        elif is_active and tid == active_tid:
+            st = "running"
+        else:
+            st = "queued"
+        trace_path = SWE26_STATE_ROOT / run_dir_name / tid / "stdout.jsonl"
+        task_rows.append({
+            "id": tid,
+            "repo": repo_short,
+            "pr": spec.get("pr"),
+            "title": (spec.get("title") or tid)[:96],
+            "status": st,
+            "secs": rec.get("secs") if rec else (active_worker["elapsed_s"] if st == "running" and active_worker else None),
+            "turns": rec.get("turns") if rec else (active_worker["turns"] if st == "running" and active_worker else None),
+            "tools": rec.get("tools") if rec else (active_worker["tools"] if st == "running" and active_worker else None),
+            "timed_out": bool(rec.get("timed_out")) if rec else False,
+            "baseline_passed": bool(brec.get("passed")) if brec else None,
+            "has_trace": bool(rec and trace_path.exists()),
+        })
+
+    return {
+        "active": is_active,
+        "suite": "swe26",
+        "log_prefix": "exam",
+        "model": focus_key[0] or (active_worker.get("model") if active_worker else ""),
+        "run": focus_key[1],
+        "etime": proc_etime,
+        "total": len(task_order),
+        "done": passed_cnt + failed_cnt,
+        "passed": passed_cnt,
+        "failed": failed_cnt,
+        "baseline": {
+            "model": base_key[0],
+            "run": base_key[1],
+            "passed": sum(1 for t in core_tasks if base_map.get(t, {}).get("passed")),
+            "done": len(core_tasks),
+            "same_passed": base_same_passed,
+        } if base_key else None,
+        "active_worker": active_worker,
+        "tasks": task_rows,
+    }
+
+
+def _read_validation_state() -> dict | None:
+    """Read live and recorded swe26-val (18-bug held-out validation panel) exam runs."""
+    val_procs = _proc_running("run_swe26_val.py")
+    val_task_ids: list[str] = []
+    val_meta: dict[str, dict] = {}
+    if VAL_MANIFEST_PATH.exists():
+        try:
+            vm = json.loads(VAL_MANIFEST_PATH.read_text(encoding="utf-8"))
+            val_task_ids = list(vm.get("task_ids") or [])
+            val_meta = dict(vm.get("tasks") or {})
+        except Exception:
+            pass
+    mtasks = _load_manifest_tasks()
+    for tid, spec in val_meta.items():
+        if tid not in mtasks:
+            mtasks[tid] = spec
+
+    active_workers = _scan_active_workers(mtasks, state_root=VAL_STATE_ROOT)
+    rows: list[dict] = []
+    if VAL_RESULTS_PATH.exists():
+        for ln in VAL_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                rows.append(json.loads(ln))
+            except Exception:
+                pass
+
+    if not val_procs and not active_workers and not rows:
+        return None
+
+    # Group recorded rows by (model, run), latest entry per task wins
+    by_run: dict[tuple[str, str], dict[str, dict]] = {}
+    run_order: list[tuple[str, str]] = []
+    for r in rows:
+        key = (str(r.get("model") or ""), str(r.get("run") or ""))
+        if not key[1]:
+            continue
+        if key not in by_run:
+            by_run[key] = {}
+            run_order.append(key)
+        by_run[key][str(r.get("task") or "")] = r
+
+    active_model = val_procs[0].get("model") if val_procs else ""
+    active_run = val_procs[0].get("run") if val_procs else ""
+    active_etime = val_procs[0].get("etime") if val_procs else ""
+    active_worker = active_workers[0] if active_workers else None
+    if not active_run and active_worker:
+        # Infer from workdir name <model>_<run>
+        wrun = active_worker.get("run") or ""
+        if "_" in wrun:
+            active_model, active_run = wrun.split("_", 1)
+    is_active = bool(val_procs or active_worker)
+
+    # Pick focus run: active run first, else latest run in swe26_val_results.jsonl
+    focus_key = (active_model, active_run) if is_active and active_run else (run_order[-1] if run_order else ("", ""))
+    focus_map = by_run.get(focus_key, {})
+
+    # Pick baseline run for apples-to-apples delta (prefer run with "baseline" in name, else previous completed run)
+    other_keys = [k for k in run_order if k != focus_key]
+    base_key = next((k for k in reversed(other_keys) if "baseline" in k[1].lower()), other_keys[-1] if other_keys else None)
+    base_map = by_run.get(base_key, {}) if base_key else {}
+
+    task_order = val_task_ids or sorted(set(focus_map.keys()) | set(base_map.keys()))
+    active_tid = active_worker["task"] if active_worker else ""
+    task_rows = []
+    passed_cnt = 0
+    failed_cnt = 0
+    base_same_passed = 0
+    for tid in task_order:
+        rec = focus_map.get(tid)
+        brec = base_map.get(tid)
+        spec = val_meta.get(tid) or mtasks.get(tid) or {}
+        repo_full = spec.get("repo") or ""
+        repo_short = repo_full.split("/")[-1] if "/" in repo_full else repo_full
+        if rec:
+            st = "pass" if rec.get("passed") else "fail"
+            if rec.get("passed"):
+                passed_cnt += 1
+            else:
+                failed_cnt += 1
+            if brec and brec.get("passed"):
+                base_same_passed += 1
+        elif is_active and tid == active_tid:
+            st = "running"
+        else:
+            st = "queued"
+        task_rows.append({
+            "id": tid,
+            "repo": repo_short,
+            "pr": spec.get("pr"),
+            "title": (spec.get("title") or tid)[:96],
+            "status": st,
+            "secs": rec.get("secs") if rec else (active_worker["elapsed_s"] if st == "running" and active_worker else None),
+            "turns": rec.get("turns") if rec else (active_worker["turns"] if st == "running" and active_worker else None),
+            "tools": rec.get("tools") if rec else (active_worker["tools"] if st == "running" and active_worker else None),
+            "timed_out": bool(rec.get("timed_out")) if rec else False,
+            "baseline_passed": bool(brec.get("passed")) if brec else None,
+            "has_trace": bool(rec and rec.get("workdir")),
+        })
+
+    runs_summary = []
+    seen_keys = list(run_order)
+    if focus_key[1] and focus_key not in by_run:
+        seen_keys.append(focus_key)
+    for k in reversed(seen_keys):
+        rmap = by_run.get(k, {})
+        runs_summary.append({
+            "model": k[0],
+            "run": k[1],
+            "passed": sum(1 for r in rmap.values() if r.get("passed")),
+            "done": len(rmap),
+            "total": len(task_order),
+            "active": is_active and k == focus_key,
+        })
+
+    return {
+        "active": is_active,
+        "suite": "swe26-val",
+        "log_prefix": "val",
+        "model": focus_key[0] or (active_worker.get("model") if active_worker else ""),
+        "run": focus_key[1],
+        "etime": active_etime,
+        "total": len(task_order),
+        "done": passed_cnt + failed_cnt,
+        "passed": passed_cnt,
+        "failed": failed_cnt,
+        "baseline": {
+            "model": base_key[0],
+            "run": base_key[1],
+            "passed": sum(1 for r in base_map.values() if r.get("passed")),
+            "done": len(base_map),
+            "same_passed": base_same_passed,
+        } if base_key else None,
+        "active_worker": active_worker,
+        "tasks": task_rows,
+        "runs": runs_summary,
+    }
 
 
 def _read_local_rig() -> dict:
@@ -1516,8 +1903,37 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
                         return {"source": "sft_jsonl", "record": rec}
                 except Exception:
                     pass
-    if TRAIN_RESULTS_PATH.exists():
-        for ln in reversed(TRAIN_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines()):
+    def _parse_stdout_trace(j: pathlib.Path, meta: dict) -> dict:
+        msgs = []
+        for jl in j.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                ev = json.loads(jl)
+            except Exception:
+                continue
+            if ev.get("type") != "message_end":
+                continue
+            m = ev.get("message") or {}
+            role = m.get("role")
+            if role == "user":
+                txt = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
+                msgs.append({"role": "user", "content": txt})
+            elif role == "assistant":
+                th = "\n".join(b.get("thinking", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "thinking")
+                tx = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
+                tcs = [
+                    {"id": b.get("id"), "type": "function", "function": {"name": b.get("name"), "arguments": b.get("arguments")}}
+                    for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "toolCall"
+                ]
+                msgs.append({"role": "assistant", "model": _teacher_id(m), "reasoning_content": th, "content": tx, "tool_calls": tcs})
+            elif role == "toolResult":
+                txt = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
+                msgs.append({"role": "tool", "name": m.get("toolName"), "tool_call_id": m.get("toolCallId"), "content": txt[:6000]})
+        return {"source": "raw_workdir", "meta": meta, "record": {"id": task_id, "lang": meta.get("lang") or "python", "messages": msgs}}
+
+    for res_path in (SWE26_RESULTS_PATH, VAL_RESULTS_PATH, TRAIN_RESULTS_PATH):
+        if not res_path.exists():
+            continue
+        for ln in reversed(res_path.read_text(encoding="utf-8", errors="replace").splitlines()):
             if not ln.strip():
                 continue
             try:
@@ -1526,34 +1942,18 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
                 continue
             if (run and r.get("run") != run) or (model and r.get("model") != model):
                 continue
-            if r.get("task") in (task_id, base_id) and r.get("workdir"):
-                j = pathlib.Path(r["workdir"]) / "stdout.jsonl"
-                if j.exists():
-                    msgs = []
-                    for jl in j.read_text(encoding="utf-8", errors="replace").splitlines():
-                        try:
-                            ev = json.loads(jl)
-                        except Exception:
-                            continue
-                        if ev.get("type") != "message_end":
-                            continue
-                        m = ev.get("message") or {}
-                        role = m.get("role")
-                        if role == "user":
-                            txt = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
-                            msgs.append({"role": "user", "content": txt})
-                        elif role == "assistant":
-                            th = "\n".join(b.get("thinking", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "thinking")
-                            tx = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
-                            tcs = [
-                                {"id": b.get("id"), "type": "function", "function": {"name": b.get("name"), "arguments": b.get("arguments")}}
-                                for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "toolCall"
-                            ]
-                            msgs.append({"role": "assistant", "model": _teacher_id(m), "reasoning_content": th, "content": tx, "tool_calls": tcs})
-                        elif role == "toolResult":
-                            txt = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
-                            msgs.append({"role": "tool", "name": m.get("toolName"), "tool_call_id": m.get("toolCallId"), "content": txt[:6000]})
-                    return {"source": "raw_workdir", "meta": r, "record": {"id": task_id, "lang": r.get("lang"), "messages": msgs}}
+            if r.get("task") in (task_id, base_id):
+                j = None
+                if r.get("workdir"):
+                    cand = pathlib.Path(r["workdir"]) / "stdout.jsonl"
+                    if cand.exists():
+                        j = cand
+                elif res_path == SWE26_RESULTS_PATH and r.get("model") and r.get("run"):
+                    cand = SWE26_STATE_ROOT / f"{r['model']}_{r['run']}" / r["task"] / "stdout.jsonl"
+                    if cand.exists():
+                        j = cand
+                if j is not None:
+                    return _parse_stdout_trace(j, r)
     return {"error": f"Task {task_id} not found"}
 
 
@@ -2252,6 +2652,26 @@ def _resolve_log_source(source: str) -> pathlib.Path | None:
         for w in _scan_active_workers():
             if f"{w['run']}/{w['task']}" == tid:
                 return pathlib.Path(w["stdout_path"])
+    if source.startswith("exam:"):
+        tid = source.split(":", 1)[1]
+        for w in _scan_active_workers(state_root=SWE26_STATE_ROOT):
+            if f"{w['run']}/{w['task']}" == tid:
+                return pathlib.Path(w["stdout_path"])
+        if "/" in tid:
+            run_seg, task_seg = tid.split("/", 1)
+            cand = SWE26_STATE_ROOT / run_seg / task_seg / "stdout.jsonl"
+            if cand.exists() and SWE26_STATE_ROOT in cand.resolve().parents:
+                return cand
+    if source.startswith("val:"):
+        tid = source.split(":", 1)[1]
+        for w in _scan_active_workers(state_root=VAL_STATE_ROOT):
+            if f"{w['run']}/{w['task']}" == tid:
+                return pathlib.Path(w["stdout_path"])
+        if "/" in tid:
+            run_seg, task_seg = tid.split("/", 1)
+            cand = VAL_STATE_ROOT / run_seg / task_seg / "stdout.jsonl"
+            if cand.exists() and VAL_STATE_ROOT in cand.resolve().parents:
+                return cand
     return None
 
 
@@ -2261,38 +2681,60 @@ def _format_raw_tail(path: pathlib.Path, source: str, max_lines: int = 80) -> li
         return []
     out = []
     if path.name == "stdout.jsonl":
-        raw = path.read_bytes()
-        # Parse last 200KB
-        txt = raw[-200000:].decode("utf-8", errors="replace")
-        for ln in txt.splitlines():
-            if not ln.strip():
-                continue
-            try:
-                ev = json.loads(ln)
-            except Exception:
-                continue
-            tp = ev.get("type", "")
-            if tp == "message_end":
-                m = ev.get("message") or {}
-                r = m.get("role")
-                if r == "assistant":
-                    for b in (m.get("content") or []):
-                        if not isinstance(b, dict):
+        live_think = ""
+        live_text = ""
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    if '"message_end"' in ln:
+                        live_think = ""
+                        live_text = ""
+                        try:
+                            ev = json.loads(ln)
+                        except Exception:
                             continue
-                        bt = b.get("type")
-                        if bt == "thinking":
-                            th = (b.get("thinking") or "").strip()
-                            if th:
-                                out.append({"kind": "think", "text": th[-500:]})
-                        elif bt == "toolCall":
-                            out.append({"kind": "tool", "text": f"{b.get('name')}({json.dumps(b.get('arguments') or {})[:180]})"})
-                        elif bt == "text":
-                            tx = (b.get("text") or "").strip()
-                            if tx:
-                                out.append({"kind": "text", "text": tx[-400:]})
-                elif r == "toolResult":
-                    tx = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
-                    out.append({"kind": "result", "text": f"[{m.get('toolName')}] {tx.strip()[:220]}"})
+                        if ev.get("type") != "message_end":
+                            continue
+                        m = ev.get("message") or {}
+                        r = m.get("role")
+                        if r == "assistant":
+                            for b in (m.get("content") or []):
+                                if not isinstance(b, dict):
+                                    continue
+                                bt = b.get("type")
+                                if bt == "thinking":
+                                    th = (b.get("thinking") or "").strip()
+                                    if th:
+                                        out.append({"kind": "think", "text": f"THINK {th[-360:]}"})
+                                elif bt == "toolCall":
+                                    out.append({"kind": "tool", "text": f"{b.get('name')}({json.dumps(b.get('arguments') or {})[:180]})"})
+                                elif bt == "text":
+                                    tx = (b.get("text") or "").strip()
+                                    if tx:
+                                        out.append({"kind": "text", "text": f"ANSWER {tx[-320:]}"})
+                        elif r == "toolResult":
+                            tx = "\n".join(b.get("text", "") for b in (m.get("content") or []) if isinstance(b, dict) and b.get("type") == "text")
+                            out.append({"kind": "result", "text": f"[{m.get('toolName')}] {tx.strip()[:220]}"})
+                    elif '"thinking_delta"' in ln:
+                        try:
+                            d = ((json.loads(ln).get("assistantMessageEvent") or {}).get("delta") or "")
+                            if d:
+                                live_think = (live_think + d)[-360:]
+                        except Exception:
+                            pass
+                    elif '"text_delta"' in ln:
+                        try:
+                            d = ((json.loads(ln).get("assistantMessageEvent") or {}).get("delta") or "")
+                            if d:
+                                live_text = (live_text + d)[-320:]
+                        except Exception:
+                            pass
+        except OSError:
+            return []
+        if live_think.strip():
+            out.append({"kind": "think", "text": f"THINK {live_think.strip()}"})
+        if live_text.strip():
+            out.append({"kind": "text", "text": f"ANSWER {live_text.strip()}"})
         return out[-max_lines:]
     else:
         raw = path.read_bytes()[-65536:].decode("utf-8", errors="replace").replace("\r", "\n")
