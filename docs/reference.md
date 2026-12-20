@@ -42,7 +42,7 @@ KILN checks for external tools at startup and on every `/api/state` call. Missin
 | 02 Record | `KILN_TRAIN_DIR/collect.py`, a teacher API account, and the offline sandbox environment. |
 | 03 Pack | `KILN_TRAIN_DIR/export_sft.py`, `KILN_TRAIN_DIR/train_results.jsonl`, and `KILN_SWE26_DIR/manifest.json`. |
 | 04 Train | `KILN_TRAIN_DIR/train_lora.py` for Qwen4 or `KILN_TRAIN_DIR/train_lora_inkling.py` for Inkling, a packed JSONL dataset, and either RunPod compute tools or Colab compute tools. |
-| 05 Compare | Bundled [`bench/swe26/`](../bench/swe26/README.md) suite (`build.py`, `run.sh`, `manifest.json`), evaluation records in `KILN_SWE26_DIR/results.jsonl`, and optional downloaded adapters in `KILN_STATE_DIR/adapters`. |
+| 05 Compare | Bundled [`bench/swe26/`](../bench/swe26/README.md) and [`bench/sregym/`](../bench/sregym/README.md) suites, evaluation records in `KILN_SWE26_DIR/results.jsonl` and `SREGYM_RESULTS`, and optional downloaded adapters in `KILN_STATE_DIR/adapters`. |
 
 ## Environment variables
 
@@ -57,6 +57,10 @@ All paths expand `~` when noted in `server.py` and `runpod_gpu.py`.
 | `KILN_RUNPOD_SSH_KEY` | Auto-detected | Private SSH key path for RunPod direct SSH (falls back to `~/.local/state/kiln/id_ed25519` or `~/.ssh/id_ed25519`). |
 | `KILN_BENCH_DIR` | `~/bench` | Root directory for `swe26` and `swe26-train`. |
 | `KILN_SWE26_DIR` | `$KILN_BENCH_DIR/swe26` if present, otherwise `./bench/swe26` | Held-out `swe26` evaluation manifest, runner scripts, and `results.jsonl`. |
+| `KILN_SREGYM_DIR` | `$KILN_BENCH_DIR/sregym` if present, otherwise `./bench/sregym` | SREGym-Lite manifest, wrapper scripts, and `results.jsonl`. |
+| `SREGYM_REPO` | Empty string | Optional path to a local SREGym checkout containing `main.py` and `results/`. |
+| `SREGYM_OUT_ROOT` | `$SREGYM_REPO/results` if present, otherwise `~/.local/state/llm-eval/sregym` | Root directory scanned for SREGym run directories, live `phases_attempt*.jsonl`, `driver.log`, and ATIF `trajectory.json`. |
+| `SREGYM_RESULTS` | `$KILN_SREGYM_DIR/results.jsonl` | Normalized per-problem SREGym evaluation JSONL file read by **05 Compare**. |
 | `KILN_TRAIN_DIR` | `$KILN_BENCH_DIR/swe26-train` | Directory holding `harvest.py`, `collect.py`, `export_sft.py`, and `train_lora*.py`. |
 | `KILN_COLAB_SCRIPTS` | `~/ColabLLM/scripts` | Directory holding `colab_ccu.py`, `colab_vm.py`, and `restore.py`. |
 | `KILN_COLAB_BIN` | `~/.local/bin/colab` | Path to the `google-colab-cli` executable. |
@@ -117,8 +121,8 @@ Billable endpoints require `"confirm_billing": true` in the JSON body. Terminati
 | --- | --- | --- |
 | `GET /` and `GET /index.html` | None | Serves `index.html` with `Cache-Control: no-store`. |
 | `GET /api/state` | `force_colab=1` refreshes RunPod and Colab immediately | Full JSON snapshot of tools, local rig, RunPod state, Colab state, compute catalog, all five stages, lesson filmstrip, and managed jobs. |
-| `GET /api/logs` | `source` (`runpod_vm`, `runpod_train`, `colab_vm`, `colabllm`, `g4_train`, `harvest`, `collect_batch`, `collect_proxy`, or `worker:<task>`) | Up to 90 recent formatted and redacted log events for the selected source. |
-| `GET /api/trace/<task_id>` | Optional `run` and `model` | Full message list and metadata for one packed lesson or recorded teacher attempt. |
+| `GET /api/logs` | `source` (`runpod_vm`, `runpod_train`, `colab_vm`, `colabllm`, `g4_train`, `harvest`, `collect_batch`, `collect_proxy`, `worker:<task>`, `exam:<run>/<task>`, `val:<run>/<task>`, or `sregym:<run>/<agent>/<problem>`) | Up to 90 recent formatted and redacted log events for the selected source. |
+| `GET /api/trace/<task_id>` | Optional `run`, `model`, and `suite` (`sregym` for ATIF-v1.7 trajectories) | Full message list and metadata for one packed lesson, teacher attempt, or SREGym trajectory. |
 | `GET /api/stream` | `source` log identifier | Server-Sent Events stream emitting up to 70 recent log events on change. |
 
 ### Control endpoints
@@ -152,6 +156,7 @@ Use hash parameters in both the local console and the public demo to open a spec
 | --- | --- | --- |
 | `step` | `#step=compute` | Opens `compute`, `harvest`, `collect`, `pack`, `train`, or `exam`. |
 | `provider` | `#step=compute&provider=runpod` | Selects `runpod` or `colab` inside **00 GPU compute**. |
+| `suite` | `#step=exam&suite=sregym` | Selects `swe26`, `val`, or `sregym` inside **05 Compare**. |
 | `model` | `#model=runpod&step=compute` | In the public demo, loads `runpod`, `qwen4`, `inkling`, `waterfall`, or `done`. |
 | `trace` | `#trace=train_go_caddy_8227` | Opens the lesson inspector dialog for the given task ID. |
 
@@ -175,6 +180,7 @@ Step 2 detects the active teacher model automatically from each worker's `stdout
 | `demo.py` | Copies `index.html` into `docs/index.html`, injects the replay scripts, checks `VERSION` sync, and scans `docs/` for private text. |
 | `docs/` | GitHub Pages demo files `docs/index.html`, `docs/demo-data.js`, and `docs/demo-shim.js`, plus screenshots and guides. |
 | `bench/swe26/` | Bundled air-gapped six-bug `swe26` benchmark suite (`manifest.json`, `build.py`, `run.sh`, `report.py`, air-gap proxies, and `README.md`). |
+| `bench/sregym/` | Bundled SREGym-Lite 17-problem catalog, isolated Kind wrapper, result normalizer, and documentation (`manifest.json`, `run.sh`, `report.py`, `README.md`). |
 | `VERSION` | Single-line semantic version string kept in sync with `#version` in `index.html`. |
 | `skills/kiln/SKILL.md` | Agent onboarding and safe-operation skill scanned by the Agent Security workflow. |
 | `scripts/check-unicode.py` | Scans tracked text files for invisible, bidirectional, or tag Unicode characters. |
@@ -188,8 +194,8 @@ After you edit `index.html`, rebuild `docs/index.html` and run the verification 
 python3 demo.py
 python3 demo.py --check
 python3 scripts/check-unicode.py
-python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py bench/swe26/*.py
-bash -n bench/swe26/run.sh
+python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py bench/swe26/*.py bench/sregym/*.py
+bash -n bench/swe26/run.sh bench/sregym/run.sh
 node --check docs/demo-shim.js
 node --check docs/demo-data.js
 ```

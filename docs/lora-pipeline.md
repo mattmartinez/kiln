@@ -76,9 +76,9 @@ SWE26_BASE_URL=http://127.0.0.1:8090/v1 ./bench/swe26/run.sh auto my-model-s1
 
 KILN reads downloaded adapters from `KILN_STATE_DIR/adapters`, completed runs from `KILN_SWE26_DIR/results.jsonl`, and active live exam runs from `SWE26_OUT_ROOT`.
 
+KILN also includes a runnable [`bench/sregym/`](../bench/sregym/README.md) wrapper for the 17-problem `sregym-lite` Kubernetes diagnosis and mitigation benchmark. Switch between **swe26**, **swe26-val**, and **SREGym** at the top of **05 Compare**.
+
 1. Click **05 Compare** in the left rail.
-2. Follow any active `swe26` or `swe26-val` run live in the top exam tracker card as each task finishes.
-3. Select a **Candidate** run and a **Baseline** run from the dropdown menus.
-4. Review the per-task pass matrix and the gained, lost, and unchanged counts.
-5. Filter the table by text or tier if needed.
-6. Click **Copy results** to render a PNG comparison image of the currently visible runs. Review displayed model names and scores before posting the image.
+2. Follow any active `swe26`, `swe26-val`, or `SREGym` run live as tasks complete.
+3. On **swe26**, select a **Candidate** run and a **Baseline** run, review the pass matrix, and click **Copy results** to render a PNG comparison image. Review displayed model names and scores before posting the image.
+4. On **SREGym**, select a recorded run to inspect per-problem diagnosis and mitigation results, TTL and TTM, token counts, profile badges (`svelte` or `full`), and ATIF-v1.7 trajectories.

@@ -14,6 +14,8 @@ Zero external Python dependencies (pure stdlib ThreadingHTTPServer + SSE).
 from __future__ import annotations
 
 import argparse
+import csv
+import datetime
 import glob
 import http.client
 import http.server
@@ -44,6 +46,14 @@ elif (DEFAULT_BENCH / "swe26").exists():
     SWE26_DIR = DEFAULT_BENCH / "swe26"
 else:
     SWE26_DIR = BUNDLED_SWE26
+BUNDLED_SREGYM = HERE / "bench" / "sregym"
+_env_sregym = os.environ.get("KILN_SREGYM_DIR", "").strip()
+if _env_sregym:
+    SREGYM_DIR = pathlib.Path(_env_sregym).expanduser()
+elif (DEFAULT_BENCH / "sregym").exists():
+    SREGYM_DIR = DEFAULT_BENCH / "sregym"
+else:
+    SREGYM_DIR = BUNDLED_SREGYM
 TRAIN_DIR = pathlib.Path(os.environ.get("KILN_TRAIN_DIR", str(DEFAULT_BENCH / "swe26-train")))
 COLABLLM_SCRIPTS = pathlib.Path(os.environ.get("KILN_COLAB_SCRIPTS", str(pathlib.Path.home() / "ColabLLM" / "scripts")))
 COLAB_BIN = pathlib.Path(os.environ.get("KILN_COLAB_BIN", str(pathlib.Path.home() / ".local" / "bin" / "colab")))
@@ -54,6 +64,15 @@ STATE_DIR = pathlib.Path(os.environ.get("KILN_STATE_DIR", str(pathlib.Path.home(
 TRAIN_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_TRAIN_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26-train")))
 VAL_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_VAL_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26-val")))
 SWE26_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26")))
+_env_sregym_repo = os.environ.get("SREGYM_REPO", "").strip()
+SREGYM_REPO = pathlib.Path(_env_sregym_repo).expanduser() if _env_sregym_repo else None
+_env_sregym_out = os.environ.get("SREGYM_OUT_ROOT", "").strip()
+if _env_sregym_out:
+    SREGYM_OUT_ROOT = pathlib.Path(_env_sregym_out).expanduser()
+elif SREGYM_REPO is not None and (SREGYM_REPO / "results").exists():
+    SREGYM_OUT_ROOT = SREGYM_REPO / "results"
+else:
+    SREGYM_OUT_ROOT = pathlib.Path.home() / ".local" / "state" / "llm-eval" / "sregym"
 ADAPTERS_DIR = STATE_DIR / "adapters"
 LOGS_DIR = STATE_DIR / "logs"
 
@@ -63,6 +82,10 @@ VAL_MANIFEST_PATH = TRAIN_DIR / "swe26_val_tasks.json"
 VAL_RESULTS_PATH = TRAIN_DIR / "swe26_val_results.jsonl"
 SWE26_RESULTS_PATH = SWE26_DIR / "results.jsonl"
 SWE26_MANIFEST_PATH = SWE26_DIR / "manifest.json"
+SREGYM_RESULTS_PATH = pathlib.Path(
+    os.environ.get("SREGYM_RESULTS", str(SREGYM_DIR / "results.jsonl"))
+).expanduser()
+SREGYM_MANIFEST_PATH = SREGYM_DIR / "manifest.json"
 SFT_JSONL_PATH = pathlib.Path(
     os.environ.get("KILN_SFT_JSONL", str(TRAIN_DIR / "sft_kimi_polyglot.jsonl"))
 ).expanduser()
@@ -706,7 +729,7 @@ def _proc_running(cmd_substr: str) -> list[dict]:
                         # Extract only runner options, before truncation. A launch is not a model observation.
                         options = dict(re.findall(r"(?:^|\s)--(model|label|run|limit-secs)(?:=|\s+)([^\s]+)", parts[5]))
                         proc.update(options)
-                    elif cmd_substr == "swe26/run.sh":
+                    elif cmd_substr in ("swe26/run.sh", "sregym/run.sh", "main.py"):
                         proc["cmd"] = parts[5][:500]
                     elif cmd_substr != "run_train.sh":
                         proc["cmd"] = parts[5][:180]
@@ -1471,6 +1494,7 @@ def _read_swe26_state() -> dict:
         "leaderboard": board,
         "live": _read_swe26_live_state(rows, core_tasks),
         "validation": _read_validation_state(),
+        "sregym": _read_sregym_state(),
     }
 
 
@@ -1848,6 +1872,853 @@ def _read_validation_state() -> dict | None:
     }
 
 
+def _read_proc_cwd(pid: int) -> pathlib.Path | None:
+    try:
+        return pathlib.Path(os.readlink(f"/proc/{pid}/cwd"))
+    except OSError:
+        return None
+
+
+def _sregym_to_bool(val: object) -> bool | None:
+    if isinstance(val, bool):
+        return val
+    if val is None:
+        return None
+    s = str(val).strip().lower()
+    if s in ("true", "1", "yes", "pass"):
+        return True
+    if s in ("false", "0", "no", "fail"):
+        return False
+    return None
+
+
+def _sregym_to_float(val: object) -> float | None:
+    if val is None:
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in ("none", "nan", "n/a"):
+        return None
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def _sregym_to_int(val: object) -> int | None:
+    f = _sregym_to_float(val)
+    return int(round(f)) if f is not None else None
+
+
+def _sregym_clean_model(model: str) -> str:
+    m = (model or "").strip()
+    for prefix in ("openai/", "litellm/"):
+        if m.startswith(prefix):
+            return m[len(prefix):]
+    return m
+
+
+def _sregym_tier(model: str) -> str:
+    family = (model or "").lower().split("-", 1)[0].split("/", 1)[-1]
+    if family in ("claude", "gpt", "gemini", "fable", "astra", "neon"):
+        return "FRONTIER"
+    if family in ("kimi", "deepseek"):
+        return "OPEN"
+    return "LOCAL"
+
+
+def _parse_sregym_run_proc(proc: dict) -> tuple[str, int, list[str]] | None:
+    """Return ('run_sh'|'main_py', script_idx, argv) for an actual SREGym process, never a bash -c wrapper."""
+    pid = int(proc.get("pid") or 0)
+    argv = _read_proc_cmdline(pid) if pid > 0 else []
+    if not argv:
+        try:
+            argv = shlex.split(proc.get("cmd") or "")
+        except Exception:
+            argv = (proc.get("cmd") or "").split()
+    if not argv:
+        return None
+    base0 = os.path.basename(argv[0])
+    # Direct execution of bench/sregym/run.sh
+    if argv[0] == "sregym/run.sh" or argv[0].endswith("/sregym/run.sh"):
+        return "run_sh", 0, argv
+    if base0 in ("bash", "sh", "dash", "zsh") and len(argv) >= 2:
+        i = 1
+        while i < len(argv) and argv[i].startswith("-"):
+            if argv[i] == "-o":
+                i += 2
+            elif "c" in argv[i]:
+                return None
+            else:
+                i += 1
+        if i < len(argv) and (argv[i] == "sregym/run.sh" or argv[i].endswith("/sregym/run.sh")):
+            return "run_sh", i, argv
+        return None
+    # Direct python execution of SREGym/main.py
+    if "python" in base0.lower() or base0 == "uv":
+        for i, tok in enumerate(argv[1:], start=1):
+            if tok == "main.py" or tok.endswith("/main.py"):
+                tail = argv[i + 1:]
+                cwd = _read_proc_cwd(pid) if pid > 0 else None
+                is_sregym_path = "sregym" in tok.lower() or (cwd is not None and (cwd / "sregym" / "conductor" / "problem_sets.py").exists())
+                has_sregym_flag = any(
+                    f in tail for f in ("--internet-access", "--judge-backend", "--stages")
+                ) or ("--suite" in tail and any("sregym" in t.lower() for t in tail))
+                if is_sregym_path or has_sregym_flag:
+                    return "main_py", i, argv
+                break
+    return None
+
+
+def _detect_sregym_proc() -> dict | None:
+    """Detect active bench/sregym/run.sh or SREGym/main.py processes (preferring deepest child)."""
+    matches: list[tuple[str, dict, int, list[str]]] = []
+    seen_pids: set[int] = set()
+    for substr in ("sregym/run.sh", "main.py"):
+        for p in _proc_running(substr):
+            pid = int(p.get("pid") or 0)
+            if pid in seen_pids:
+                continue
+            parsed = _parse_sregym_run_proc(p)
+            if parsed is not None:
+                seen_pids.add(pid)
+                matches.append((parsed[0], p, parsed[1], parsed[2]))
+    if not matches:
+        return None
+
+    parent_pids = {p.get("ppid") for _, p, _, _ in matches}
+    matches.sort(key=lambda item: (item[0] != "main_py", item[1].get("pid") in parent_pids, -(item[1].get("pid") or 0)))
+
+    info: dict = {
+        "active": True,
+        "pid": 0,
+        "etime": "",
+        "model": "",
+        "run": "",
+        "agent": "stratus",
+        "profile": "",
+        "judge_model": "",
+        "suite": "",
+        "problems": [],
+        "results_root": None,
+    }
+    # Merge outer run.sh metadata first, then let inner main.py fill/refine CLI flags
+    run_sh = next((m for m in matches if m[0] == "run_sh"), None)
+    main_py = next((m for m in matches if m[0] == "main_py"), None)
+
+    if run_sh:
+        _, p, idx, argv = run_sh
+        pid = int(p.get("pid") or 0)
+        info["pid"] = pid
+        info["etime"] = p.get("etime") or ""
+        rest = argv[idx + 1:]
+        if len(rest) >= 1 and rest[0] != "auto":
+            info["model"] = _sregym_clean_model(rest[0])
+        if len(rest) >= 2:
+            info["run"] = rest[1]
+        if len(rest) >= 3:
+            info["problems"] = [t for t in rest[2:] if not t.startswith("-")]
+        if pid > 0:
+            lbl = _read_proc_env_var(pid, "SREGYM_MODEL_LABEL")
+            if lbl:
+                info["model"] = lbl
+            info["profile"] = _read_proc_env_var(pid, "SREGYM_PROFILE") or info["profile"]
+            info["agent"] = _read_proc_env_var(pid, "SREGYM_AGENT") or info["agent"]
+            out_env = _read_proc_env_var(pid, "SREGYM_OUT_ROOT")
+            repo_env = _read_proc_env_var(pid, "SREGYM_REPO")
+            if out_env and pathlib.Path(out_env).expanduser().is_dir():
+                info["results_root"] = pathlib.Path(out_env).expanduser()
+            elif repo_env and (pathlib.Path(repo_env).expanduser() / "results").is_dir():
+                info["results_root"] = pathlib.Path(repo_env).expanduser() / "results"
+
+    if main_py:
+        _, p, idx, argv = main_py
+        pid = int(p.get("pid") or 0)
+        info["pid"] = pid
+        info["etime"] = info["etime"] or (p.get("etime") or "")
+        tail = argv[idx + 1:]
+        i = 0
+        while i < len(tail):
+            a = tail[i]
+            nxt = tail[i + 1] if i + 1 < len(tail) else ""
+            if a == "--model" and nxt:
+                info["model"] = info["model"] or _sregym_clean_model(nxt)
+                i += 2
+            elif a.startswith("--model="):
+                info["model"] = info["model"] or _sregym_clean_model(a.split("=", 1)[1])
+                i += 1
+            elif a == "--judge-model" and nxt:
+                info["judge_model"] = _sregym_clean_model(nxt)
+                i += 2
+            elif a.startswith("--judge-model="):
+                info["judge_model"] = _sregym_clean_model(a.split("=", 1)[1])
+                i += 1
+            elif a == "--agent" and nxt:
+                info["agent"] = nxt
+                i += 2
+            elif a.startswith("--agent="):
+                info["agent"] = a.split("=", 1)[1]
+                i += 1
+            elif a == "--profile" and nxt:
+                info["profile"] = nxt
+                i += 2
+            elif a.startswith("--profile="):
+                info["profile"] = a.split("=", 1)[1]
+                i += 1
+            elif a == "--suite" and nxt:
+                info["suite"] = nxt
+                i += 2
+            elif a.startswith("--suite="):
+                info["suite"] = a.split("=", 1)[1]
+                i += 1
+            elif a == "--problem" and nxt:
+                if nxt not in info["problems"]:
+                    info["problems"].append(nxt)
+                i += 2
+            elif a.startswith("--problem="):
+                pv = a.split("=", 1)[1]
+                if pv not in info["problems"]:
+                    info["problems"].append(pv)
+                i += 1
+            else:
+                i += 1
+        cwd = _read_proc_cwd(pid) if pid > 0 else None
+        if cwd and (cwd / "results").is_dir():
+            info["results_root"] = cwd / "results"
+        elif idx < len(argv) and "/" in argv[idx]:
+            cand_res = pathlib.Path(argv[idx]).resolve().parent / "results"
+            if cand_res.is_dir():
+                info["results_root"] = cand_res
+    return info
+
+
+def _sregym_result_roots(active_proc: dict | None = None) -> list[pathlib.Path]:
+    roots: list[pathlib.Path] = []
+    cands = []
+    if active_proc and active_proc.get("results_root"):
+        cands.append(pathlib.Path(active_proc["results_root"]))
+    cands.append(SREGYM_OUT_ROOT)
+    if SREGYM_REPO is not None:
+        cands.append(SREGYM_REPO / "results")
+    seen: set[str] = set()
+    for c in cands:
+        try:
+            if c.exists() and c.is_dir():
+                key = str(c.resolve())
+                if key not in seen:
+                    seen.add(key)
+                    roots.append(c)
+        except OSError:
+            pass
+    return roots
+
+
+def _read_sregym_manifest() -> tuple[list[str], dict[str, dict]]:
+    core: list[str] = []
+    meta: dict[str, dict] = {}
+    if SREGYM_MANIFEST_PATH.exists():
+        try:
+            sm = json.loads(SREGYM_MANIFEST_PATH.read_text(encoding="utf-8"))
+            core = list(sm.get("core_problems") or [])
+            meta = dict(sm.get("problems") or {})
+        except Exception:
+            pass
+    return core, meta
+
+
+def _parse_sregym_problem_dir(
+    pdir: pathlib.Path,
+    run_id: str,
+    agent: str,
+    csv_rec: dict | None,
+    manifest_meta: dict[str, dict],
+    is_live_run: bool = False,
+) -> dict:
+    pid = pdir.name
+    spec = manifest_meta.get(pid) or {}
+    rec = dict(csv_rec or {})
+    if not rec:
+        for cp in (
+            pdir / f"{pid}_{agent}_results.csv",
+            pdir / f"_running_{pid}_{agent}_results.csv",
+        ):
+            if cp.exists():
+                try:
+                    with cp.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+                        cr = list(csv.DictReader(fh))
+                        if cr:
+                            rec = cr[-1]
+                            break
+                except OSError:
+                    pass
+
+    # Parse phases_attempt*.jsonl
+    phases: list[dict] = []
+    phase_files = sorted(pdir.glob("phases_attempt*.jsonl"), key=lambda p: p.name)
+    if phase_files:
+        try:
+            for ln in phase_files[-1].read_text(encoding="utf-8", errors="replace").splitlines():
+                if ln.strip():
+                    try:
+                        phases.append(json.loads(ln))
+                    except Exception:
+                        pass
+        except OSError:
+            pass
+
+    current_phase = ""
+    phase_active = False
+    phase_elapsed_s = None
+    last_wall = None
+    raw_model = ""
+    raw_judge = ""
+    ts = ""
+    for ev in phases:
+        if not raw_model and ev.get("model"):
+            raw_model = str(ev["model"])
+        if not raw_judge and ev.get("judge_model"):
+            raw_judge = str(ev["judge_model"])
+        if ev.get("ts"):
+            ts = str(ev["ts"])
+        if ev.get("wall") is not None:
+            last_wall = float(ev["wall"])
+    if phases:
+        last_ev = phases[-1]
+        current_phase = str(last_ev.get("phase") or "")
+        if last_ev.get("event") == "start":
+            phase_active = True
+            if last_ev.get("wall") is not None:
+                phase_elapsed_s = max(0, int(time.time() - float(last_ev["wall"])))
+
+    # Parse run_*/trajectory.json and stratus_usage.jsonl
+    run_dirs = sorted([d for d in pdir.glob("run_*") if d.is_dir()], key=lambda p: p.name)
+    steps = in_tok = cached_tok = out_tok = reas_tok = None
+    cost_usd = None
+    has_trace = False
+    has_log = bool(phase_files)
+    if run_dirs:
+        rdir = run_dirs[-1]
+        traj_path = rdir / "trajectory.json"
+        if traj_path.exists() and os.access(traj_path, os.R_OK):
+            has_trace = True
+            try:
+                traj = json.loads(traj_path.read_text(encoding="utf-8", errors="replace"))
+                fm = traj.get("final_metrics") or {}
+                extra = fm.get("extra") or {}
+                in_tok = _sregym_to_int(fm.get("total_prompt_tokens"))
+                out_tok = _sregym_to_int(fm.get("total_completion_tokens"))
+                cached_tok = _sregym_to_int(fm.get("total_cached_tokens"))
+                reas_tok = _sregym_to_int(extra.get("reasoning_tokens"))
+                cost_usd = _sregym_to_float(fm.get("total_cost_usd"))
+                stages = ((traj.get("extra") or {}).get("sregym") or {}).get("stages") or []
+                if stages:
+                    steps = sum(int(s.get("num_steps") or 0) for s in stages)
+                elif fm.get("total_steps") is not None:
+                    steps = _sregym_to_int(fm.get("total_steps"))
+                if not raw_model:
+                    for st in traj.get("steps") or []:
+                        me = (st.get("metrics") or {}).get("extra") or {}
+                        mn = me.get("model_name") or me.get("model")
+                        if mn:
+                            raw_model = str(mn)
+                            break
+            except Exception:
+                pass
+        usage_path = rdir / "stratus_usage.jsonl"
+        if in_tok is None and usage_path.exists() and os.access(usage_path, os.R_OK):
+            try:
+                it = ot = ct = rt = cnt = 0
+                csum = 0.0
+                has_c = False
+                for ln in usage_path.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if not ln.strip():
+                        continue
+                    ev = json.loads(ln)
+                    cnt += 1
+                    it += int(ev.get("input_tokens") or 0)
+                    ot += int(ev.get("output_tokens") or 0)
+                    ct += int((ev.get("input_token_details") or {}).get("cache_read") or 0)
+                    rt += int((ev.get("output_token_details") or {}).get("reasoning") or 0)
+                    if ev.get("cost_usd") is not None:
+                        csum += float(ev["cost_usd"])
+                        has_c = True
+                    if not raw_model and ev.get("model"):
+                        raw_model = str(ev["model"])
+                if cnt:
+                    in_tok, out_tok, cached_tok, reas_tok = it, ot, ct, rt
+                    steps = steps or cnt
+                    if has_c:
+                        cost_usd = round(csum, 4)
+            except Exception:
+                pass
+        if (rdir / "driver.log").exists() or list(rdir.glob("sregym_*.log")):
+            has_log = True
+
+    diag_passed = _sregym_to_bool(rec.get("Diagnosis.success"))
+    if diag_passed is None:
+        diag_passed = _sregym_to_bool(rec.get("Diagnosis.judgment"))
+    diag_score = _sregym_to_float(rec.get("Diagnosis.accuracy"))
+    if diag_score is None:
+        diag_score = _sregym_to_float(rec.get("Diagnosis.composite_score"))
+    if diag_score is not None and 0.0 < diag_score <= 1.0:
+        diag_score = round(diag_score * 100.0, 2)
+    elif diag_score is not None:
+        diag_score = round(diag_score, 2)
+
+    mit_passed = _sregym_to_bool(rec.get("Mitigation.success"))
+    mit_reason = (rec.get("Mitigation.reason") or "").strip()
+    if not mit_reason and mit_passed is False:
+        mit_reason = (rec.get("Mitigation.failure_class") or "").strip()
+
+    ttl_s = _sregym_to_float(rec.get("TTL"))
+    ttm_s = _sregym_to_float(rec.get("TTM"))
+    phase_secs = 0.0
+    has_secs = False
+    for k, v in rec.items():
+        if k.startswith("phase.") and k.endswith(".duration_s"):
+            fv = _sregym_to_float(v)
+            if fv is not None:
+                phase_secs += fv
+                has_secs = True
+    if not has_secs and phases:
+        walls = [float(e["wall"]) for e in phases if e.get("wall") is not None]
+        if len(walls) >= 2:
+            phase_secs = max(0.0, max(walls) - min(walls))
+            has_secs = True
+        elif len(walls) == 1 and phase_active:
+            phase_secs = max(0.0, time.time() - walls[0])
+            has_secs = True
+
+    run_status = (rec.get("run_status") or "").strip()
+    if not run_status:
+        if phase_active or is_live_run:
+            run_status = "running"
+        elif phases and phases[-1].get("phase") == "cleanup" and phases[-1].get("event") == "end":
+            run_status = "complete"
+        elif diag_passed is not None or mit_passed is not None:
+            run_status = "complete"
+        else:
+            run_status = "partial"
+
+    is_running_problem = run_status == "running" or (is_live_run and phase_active)
+    if is_running_problem:
+        status = "running"
+    elif diag_passed is True and mit_passed is True:
+        status = "pass"
+    elif diag_passed is True or mit_passed is True:
+        status = "partial"
+    elif diag_passed is False or mit_passed is False or run_status in ("complete", "error", "failed"):
+        status = "fail"
+    else:
+        status = "queued"
+
+    if cost_usd is None and raw_model.startswith("openai/"):
+        cost_usd = 0.0
+
+    profile = (rec.get("deployment_profile") or "").strip() or "svelte"
+    if not ts:
+        try:
+            ts = datetime.datetime.fromtimestamp(pdir.stat().st_mtime, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except OSError:
+            ts = ""
+
+    return {
+        "id": pid,
+        "label": spec.get("label") or pid.replace("_", " "),
+        "app": spec.get("app") or "",
+        "category": spec.get("category") or "",
+        "summary": spec.get("summary") or "",
+        "status": status,
+        "phase": current_phase,
+        "phase_active": phase_active,
+        "phase_elapsed_s": phase_elapsed_s,
+        "last_wall": last_wall,
+        "model": _sregym_clean_model(raw_model),
+        "judge_model": _sregym_clean_model(raw_judge),
+        "profile": profile,
+        "diagnosis_passed": diag_passed,
+        "diagnosis_score": diag_score,
+        "mitigation_passed": mit_passed,
+        "mitigation_reason": mit_reason or None,
+        "ttl_s": round(ttl_s, 1) if ttl_s is not None else None,
+        "ttm_s": round(ttm_s, 1) if ttm_s is not None else None,
+        "secs": round(phase_secs, 1) if has_secs else None,
+        "steps": steps,
+        "in_tokens": in_tok,
+        "cached_tokens": cached_tok,
+        "out_tokens": out_tok,
+        "reasoning_tokens": reas_tok,
+        "cost_usd": round(cost_usd, 4) if cost_usd is not None else None,
+        "run_status": run_status,
+        "ts": ts,
+        "has_trace": has_trace,
+        "has_log": has_log,
+        "log_key": f"sregym:{run_id}/{agent}/{pid}" if has_log else None,
+        "artifacts_dir": f"{run_id}/{agent}/{pid}",
+    }
+
+
+def _scan_sregym_run_dir(
+    run_dir: pathlib.Path,
+    manifest_meta: dict[str, dict],
+    is_live_run: bool = False,
+) -> list[dict]:
+    """Scan one SREGym results/<ts>/ directory and return one run summary dict per agent."""
+    out: list[dict] = []
+    try:
+        agent_dirs = [d for d in sorted(run_dir.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+    except OSError:
+        return out
+    run_id = run_dir.name
+    for agent_dir in agent_dirs:
+        agent = agent_dir.name
+        csv_by_p: dict[str, dict] = {}
+        all_csv = run_dir / f"{agent}_ALL_results.csv"
+        if all_csv.exists():
+            try:
+                with all_csv.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+                    for rec in csv.DictReader(fh):
+                        pid = (rec.get("problem_id") or "").strip()
+                        if pid:
+                            csv_by_p[pid] = rec
+            except OSError:
+                pass
+        try:
+            pdirs = [d for d in sorted(agent_dir.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+        except OSError:
+            continue
+        if not pdirs:
+            continue
+        tasks = [
+            _parse_sregym_problem_dir(pdir, run_id, agent, csv_by_p.get(pdir.name), manifest_meta, is_live_run=is_live_run)
+            for pdir in pdirs
+        ]
+        model = next((t["model"] for t in tasks if t.get("model")), "") or "unknown"
+        judge_model = next((t["judge_model"] for t in tasks if t.get("judge_model")), "") or model
+        profile = next((t["profile"] for t in tasks if t.get("profile")), "") or "svelte"
+        ts = max((t.get("ts") or "" for t in tasks), default="")
+        out.append({
+            "run_dir_name": run_id,
+            "model": model,
+            "run": run_id,
+            "agent": agent,
+            "profile": profile,
+            "judge_model": judge_model,
+            "ts": ts,
+            "tasks": tasks,
+        })
+    return out
+
+
+def _summarize_sregym_run(
+    run_meta: dict,
+    task_map: dict[str, dict],
+    core_problems: list[str],
+    manifest_meta: dict[str, dict],
+    total_override: int | None = None,
+) -> dict:
+    # Build ordered task list: core_problems first (if any recorded or full suite), plus any extra problems
+    extra_ids = [pid for pid in task_map if pid not in core_problems]
+    ordered_ids = [pid for pid in core_problems if pid in task_map] + extra_ids
+    tasks = [task_map[pid] for pid in ordered_ids]
+
+    done_tasks = [t for t in tasks if t.get("status") in ("pass", "partial", "fail")]
+    diag_passed = sum(1 for t in done_tasks if t.get("diagnosis_passed") is True)
+    mit_passed = sum(1 for t in done_tasks if t.get("mitigation_passed") is True)
+    both_passed = sum(1 for t in done_tasks if t.get("diagnosis_passed") is True and t.get("mitigation_passed") is True)
+    ttls = [float(t["ttl_s"]) for t in done_tasks if t.get("ttl_s") is not None]
+    ttms = [float(t["ttm_s"]) for t in done_tasks if t.get("ttm_s") is not None]
+    secs_vals = [float(t["secs"]) for t in done_tasks if t.get("secs") is not None]
+    steps_vals = [int(t["steps"]) for t in tasks if t.get("steps") is not None]
+    in_vals = [int(t["in_tokens"]) for t in tasks if t.get("in_tokens") is not None]
+    cached_vals = [int(t["cached_tokens"]) for t in tasks if t.get("cached_tokens") is not None]
+    out_vals = [int(t["out_tokens"]) for t in tasks if t.get("out_tokens") is not None]
+    reas_vals = [int(t["reasoning_tokens"]) for t in tasks if t.get("reasoning_tokens") is not None]
+    cost_vals = [float(t["cost_usd"]) for t in tasks if t.get("cost_usd") is not None]
+    statuses = {t.get("run_status") for t in tasks if t.get("run_status")}
+    run_status = "running" if "running" in statuses else ("complete" if done_tasks and all(t.get("run_status") == "complete" for t in done_tasks) else "partial")
+
+    model = run_meta.get("model") or "unknown"
+    return {
+        "model": model,
+        "run": run_meta.get("run") or "unknown",
+        "agent": run_meta.get("agent") or "stratus",
+        "profile": run_meta.get("profile") or "svelte",
+        "judge_model": run_meta.get("judge_model") or model,
+        "tier": _sregym_tier(model),
+        "attempted": len(done_tasks),
+        "total": total_override if total_override is not None else (len(core_problems) or len(tasks)),
+        "diag_passed": diag_passed,
+        "mit_passed": mit_passed,
+        "both_passed": both_passed,
+        "ttl_avg_s": round(sum(ttls) / len(ttls), 1) if ttls else None,
+        "ttm_avg_s": round(sum(ttms) / len(ttms), 1) if ttms else None,
+        "secs": round(sum(secs_vals), 1) if secs_vals else None,
+        "steps": sum(steps_vals) if steps_vals else None,
+        "in_tokens": sum(in_vals) if in_vals else None,
+        "cached_tokens": sum(cached_vals) if cached_vals else None,
+        "out_tokens": sum(out_vals) if out_vals else None,
+        "reasoning_tokens": sum(reas_vals) if reas_vals else None,
+        "cost_usd": round(sum(cost_vals), 4) if cost_vals else None,
+        "run_status": run_status,
+        "ts": run_meta.get("ts") or "",
+        "tasks": tasks,
+    }
+
+
+def _read_sregym_state() -> dict:
+    """Read SREGym benchmark leaderboard and live/partial run status."""
+    core_problems, manifest_meta = _read_sregym_manifest()
+    active_proc = _detect_sregym_proc()
+    result_roots = _sregym_result_roots(active_proc)
+
+    def _artifact_flags(artifacts_dir: str) -> tuple[bool, bool, str | None]:
+        if not artifacts_dir or "/" not in artifacts_dir:
+            return False, False, None
+        parts = artifacts_dir.strip("/").split("/")
+        if len(parts) != 3 or any(p in ("", ".", "..") for p in parts):
+            return False, False, None
+        for root in result_roots:
+            cand = root / parts[0] / parts[1] / parts[2]
+            if cand.is_dir():
+                rdirs = sorted([d for d in cand.glob("run_*") if d.is_dir()], key=lambda p: p.name)
+                has_trace = bool(rdirs and (rdirs[-1] / "trajectory.json").exists() and os.access(rdirs[-1] / "trajectory.json", os.R_OK))
+                has_log = bool(list(cand.glob("phases_attempt*.jsonl")) or (rdirs and ((rdirs[-1] / "driver.log").exists() or list(rdirs[-1].glob("sregym_*.log")))))
+                return has_trace, has_log, (f"sregym:{artifacts_dir}" if has_log else None)
+        return False, False, None
+
+    # 1. Read normalized rows from SREGYM_RESULTS_PATH (bench/sregym/results.jsonl)
+    grouped: dict[tuple[str, str, str, str], dict] = {}
+    recorded_dir_agents: set[tuple[str, str]] = set()
+    if SREGYM_RESULTS_PATH.exists():
+        for ln in SREGYM_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            pid = str(r.get("problem") or "").strip()
+            if not pid:
+                continue
+            model = _sregym_clean_model(str(r.get("model") or "unknown"))
+            run = str(r.get("run") or "unknown")
+            agent = str(r.get("agent") or "stratus")
+            profile = str(r.get("profile") or "svelte")
+            key = (model, run, agent, profile)
+            entry = grouped.setdefault(key, {
+                "meta": {
+                    "model": model,
+                    "run": run,
+                    "agent": agent,
+                    "profile": profile,
+                    "judge_model": _sregym_clean_model(str(r.get("judge_model") or model)),
+                    "ts": str(r.get("ts") or ""),
+                },
+                "tasks": {},
+            })
+            if str(r.get("ts") or "") > entry["meta"]["ts"]:
+                entry["meta"]["ts"] = str(r.get("ts") or "")
+            spec = manifest_meta.get(pid) or {}
+            diag_ok = _sregym_to_bool(r.get("diagnosis_passed"))
+            mit_ok = _sregym_to_bool(r.get("mitigation_passed"))
+            rstat = str(r.get("run_status") or "complete")
+            if rstat == "running":
+                status = "running"
+            elif diag_ok is True and mit_ok is True:
+                status = "pass"
+            elif diag_ok is True or mit_ok is True:
+                status = "partial"
+            else:
+                status = "fail"
+            art_dir = str(r.get("artifacts_dir") or "")
+            if art_dir and "/" in art_dir:
+                aparts = art_dir.strip("/").split("/")
+                if len(aparts) >= 2:
+                    recorded_dir_agents.add((aparts[0], aparts[1]))
+            has_trace, has_log, log_key = _artifact_flags(art_dir)
+            entry["tasks"][pid] = {
+                "id": pid,
+                "label": spec.get("label") or pid.replace("_", " "),
+                "app": spec.get("app") or "",
+                "category": spec.get("category") or "",
+                "summary": spec.get("summary") or "",
+                "status": status,
+                "phase": "cleanup" if rstat == "complete" else rstat,
+                "phase_active": rstat == "running",
+                "diagnosis_passed": diag_ok,
+                "diagnosis_score": _sregym_to_float(r.get("diagnosis_score")),
+                "mitigation_passed": mit_ok,
+                "mitigation_reason": r.get("mitigation_reason"),
+                "ttl_s": _sregym_to_float(r.get("ttl_s")),
+                "ttm_s": _sregym_to_float(r.get("ttm_s")),
+                "secs": _sregym_to_float(r.get("secs")),
+                "steps": _sregym_to_int(r.get("steps")),
+                "in_tokens": _sregym_to_int(r.get("in_tokens")),
+                "cached_tokens": _sregym_to_int(r.get("cached_tokens")),
+                "out_tokens": _sregym_to_int(r.get("out_tokens")),
+                "reasoning_tokens": _sregym_to_int(r.get("reasoning_tokens")),
+                "cost_usd": _sregym_to_float(r.get("cost_usd")),
+                "run_status": rstat,
+                "ts": str(r.get("ts") or ""),
+                "has_trace": has_trace,
+                "has_log": has_log,
+                "log_key": log_key,
+                "artifacts_dir": art_dir or None,
+            }
+
+    # 2. Scan SREGym results/<ts>/ directories directly (picks up live runs + uningested runs)
+    scanned_runs: list[tuple[float, dict]] = []
+    for root in result_roots:
+        try:
+            rdirs = sorted(
+                [d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")],
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            continue
+        for idx, rdir in enumerate(rdirs[:20]):
+            is_newest_live = bool(active_proc and idx == 0)
+            for srun in _scan_sregym_run_dir(rdir, manifest_meta, is_live_run=is_newest_live):
+                try:
+                    mtime = rdir.stat().st_mtime
+                except OSError:
+                    mtime = 0.0
+                scanned_runs.append((mtime, srun))
+
+    scanned_runs.sort(key=lambda item: item[0], reverse=True)
+    for _, srun in scanned_runs:
+        dir_key = (srun["run_dir_name"], srun["agent"])
+        if dir_key in recorded_dir_agents:
+            continue
+        key = (srun["model"], srun["run"], srun["agent"], srun["profile"])
+        if key not in grouped:
+            grouped[key] = {
+                "meta": {
+                    "model": srun["model"],
+                    "run": srun["run"],
+                    "agent": srun["agent"],
+                    "profile": srun["profile"],
+                    "judge_model": srun["judge_model"],
+                    "ts": srun["ts"],
+                },
+                "tasks": {t["id"]: t for t in srun["tasks"]},
+            }
+
+    leaderboard = [
+        _summarize_sregym_run(v["meta"], v["tasks"], core_problems, manifest_meta)
+        for v in grouped.values()
+        if v["tasks"]
+    ]
+    leaderboard.sort(key=lambda x: (
+        -x["both_passed"],
+        -x["mit_passed"],
+        -x["diag_passed"],
+        -x["attempted"],
+        x["out_tokens"] if x["out_tokens"] is not None else math.inf,
+    ))
+
+    # 3. Build live object if an SREGym process is active or a scanned run has an active open phase
+    live_obj = None
+    live_srun = scanned_runs[0][1] if scanned_runs else None
+    recent_active_phase = False
+    if live_srun:
+        for t in live_srun["tasks"]:
+            if t.get("phase_active") and t.get("last_wall") and (time.time() - float(t["last_wall"])) < 1800:
+                recent_active_phase = True
+                break
+    if active_proc or recent_active_phase:
+        ap = active_proc or {}
+        target_problems = list(ap.get("problems") or [])
+        if not target_problems:
+            target_problems = list(core_problems) if core_problems else ([t["id"] for t in live_srun["tasks"]] if live_srun else [])
+        live_tmap: dict[str, dict] = {}
+        if live_srun:
+            for t in live_srun["tasks"]:
+                live_tmap[t["id"]] = t
+        ordered_live_tasks = []
+        current_problem = ""
+        current_phase = ""
+        phase_elapsed_s = None
+        live_log_key = None
+        for pid in target_problems:
+            if pid in live_tmap:
+                t = live_tmap[pid]
+                ordered_live_tasks.append(t)
+                if t.get("status") == "running" or t.get("phase_active"):
+                    current_problem = pid
+                    current_phase = t.get("phase") or "running"
+                    phase_elapsed_s = t.get("phase_elapsed_s")
+                    live_log_key = t.get("log_key") or live_log_key
+            else:
+                spec = manifest_meta.get(pid) or {}
+                ordered_live_tasks.append({
+                    "id": pid,
+                    "label": spec.get("label") or pid.replace("_", " "),
+                    "app": spec.get("app") or "",
+                    "category": spec.get("category") or "",
+                    "summary": spec.get("summary") or "",
+                    "status": "queued",
+                    "phase": "",
+                    "diagnosis_passed": None,
+                    "diagnosis_score": None,
+                    "mitigation_passed": None,
+                    "mitigation_reason": None,
+                    "ttl_s": None,
+                    "ttm_s": None,
+                    "secs": None,
+                    "steps": None,
+                    "in_tokens": None,
+                    "cached_tokens": None,
+                    "out_tokens": None,
+                    "reasoning_tokens": None,
+                    "cost_usd": None,
+                    "run_status": "queued",
+                    "has_trace": False,
+                    "has_log": False,
+                    "log_key": None,
+                })
+        if not current_problem and live_srun and live_srun["tasks"]:
+            last_t = live_srun["tasks"][-1]
+            current_problem = last_t["id"]
+            current_phase = last_t.get("phase") or "starting"
+            live_log_key = last_t.get("log_key")
+        done_cnt = sum(1 for t in ordered_live_tasks if t["status"] in ("pass", "partial", "fail"))
+        diag_ok = sum(1 for t in ordered_live_tasks if t.get("diagnosis_passed") is True)
+        mit_ok = sum(1 for t in ordered_live_tasks if t.get("mitigation_passed") is True)
+        both_ok = sum(1 for t in ordered_live_tasks if t.get("diagnosis_passed") is True and t.get("mitigation_passed") is True)
+        live_obj = {
+            "suite": "sregym",
+            "active": True,
+            "model": ap.get("model") or (live_srun["model"] if live_srun else "unknown"),
+            "run": ap.get("run") or (live_srun["run"] if live_srun else "live"),
+            "agent": ap.get("agent") or (live_srun["agent"] if live_srun else "stratus"),
+            "profile": ap.get("profile") or (live_srun["profile"] if live_srun else "svelte"),
+            "judge_model": ap.get("judge_model") or (live_srun["judge_model"] if live_srun else ""),
+            "etime": ap.get("etime") or "",
+            "done": done_cnt,
+            "total": len(ordered_live_tasks),
+            "passed": both_ok,
+            "failed": max(0, done_cnt - both_ok),
+            "diag_passed": diag_ok,
+            "mit_passed": mit_ok,
+            "both_passed": both_ok,
+            "current_problem": current_problem,
+            "current_phase": current_phase or "initializing",
+            "phase_elapsed_s": phase_elapsed_s,
+            "log_key": live_log_key,
+            "tasks": ordered_live_tasks,
+        }
+
+    return {
+        "suite": "sregym",
+        "core_problems": core_problems,
+        "problems": manifest_meta,
+        "leaderboard": leaderboard,
+        "live": live_obj,
+    }
+
+
 def _read_local_rig() -> dict:
     gpu = None
     gpus = []
@@ -1885,8 +2756,132 @@ def _read_local_rig() -> dict:
     return {"gpu": gpu, "gpus": gpus, "ram_used_gb": mem_used_gb, "ram_total_gb": mem_tot_gb}
 
 
-def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
+def _parse_atif_trace(traj_path: pathlib.Path, task_id: str, meta: dict | None = None) -> dict:
+    """Convert an SREGym ATIF-v1.7 trajectory.json into KILN's standard trace dialog record."""
+    traj = json.loads(traj_path.read_text(encoding="utf-8", errors="replace"))
+    decoder = json.JSONDecoder()
+    msgs = []
+    stage_starts = {
+        int(s.get("first_step") or 0): str(s.get("stage") or "")
+        for s in (((traj.get("extra") or {}).get("sregym") or {}).get("stages") or [])
+        if s.get("first_step")
+    }
+    for st in (traj.get("steps") or []):
+        step_id = int(st.get("step_id") or 0)
+        if step_id in stage_starts:
+            msgs.append({
+                "role": "system",
+                "name": f"stage · {stage_starts[step_id]}",
+                "content": f"--- Stage: {stage_starts[step_id]} (step {step_id}) ---",
+            })
+        src = str(st.get("source") or "user")
+        raw_msg = st.get("message")
+        msg_text = raw_msg if isinstance(raw_msg, str) else json.dumps(raw_msg, ensure_ascii=False)
+        if src in ("system", "user"):
+            msgs.append({"role": src, "content": msg_text[:6000]})
+        else:
+            thinking = ""
+            body = msg_text.strip()
+            if body.startswith("{"):
+                try:
+                    obj, end_idx = decoder.raw_decode(body)
+                    if isinstance(obj, dict) and obj.get("type") == "thinking":
+                        thinking = str(obj.get("thinking") or "").strip()
+                        body = body[end_idx:].strip()
+                except Exception:
+                    pass
+            tcs = []
+            call_names: dict[str, str] = {}
+            for tc in (st.get("tool_calls") or []):
+                cid = str(tc.get("tool_call_id") or "")
+                fname = str(tc.get("function_name") or tc.get("name") or "tool")
+                if cid:
+                    call_names[cid] = fname
+                tcs.append({
+                    "id": cid,
+                    "type": "function",
+                    "function": {"name": fname, "arguments": tc.get("arguments")},
+                })
+            m_extra = (st.get("metrics") or {}).get("extra") or {}
+            mname = _sregym_clean_model(str(m_extra.get("model_name") or m_extra.get("model") or ""))
+            msgs.append({
+                "role": "assistant",
+                "model": mname,
+                "reasoning_content": thinking,
+                "content": body[:6000],
+                "tool_calls": tcs,
+            })
+            for obs in ((st.get("observation") or {}).get("results") or []):
+                cid = str(obs.get("source_call_id") or "")
+                content = str(obs.get("content") or "").strip()
+                msgs.append({
+                    "role": "tool",
+                    "name": call_names.get(cid, "tool"),
+                    "tool_call_id": cid,
+                    "content": (content or "(empty output)")[:6000],
+                })
+    fm = traj.get("final_metrics") or {}
+    return {
+        "source": "sregym_atif",
+        "meta": {**(meta or {}), "schema_version": traj.get("schema_version"), "final_metrics": fm},
+        "record": {"id": task_id, "lang": "kubernetes", "suite": "sregym", "messages": msgs},
+    }
+
+
+def _find_sregym_trajectory(problem_id: str, run: str = "", model: str = "") -> tuple[pathlib.Path, dict] | None:
+    roots = _sregym_result_roots(_detect_sregym_proc())
+    if SREGYM_RESULTS_PATH.exists():
+        for ln in reversed(SREGYM_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines()):
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            if r.get("problem") != problem_id:
+                continue
+            if (run and r.get("run") != run) or (model and _sregym_clean_model(str(r.get("model") or "")) != _sregym_clean_model(model)):
+                continue
+            art = str(r.get("artifacts_dir") or "").strip("/")
+            parts = art.split("/") if art else []
+            if len(parts) == 3 and not any(p in ("", ".", "..") for p in parts):
+                for root in roots:
+                    pdir = root / parts[0] / parts[1] / parts[2]
+                    if pdir.is_dir():
+                        rdirs = sorted([d for d in pdir.glob("run_*") if d.is_dir()], key=lambda p: p.name)
+                        if rdirs and (rdirs[-1] / "trajectory.json").exists():
+                            return rdirs[-1] / "trajectory.json", r
+    for root in roots:
+        try:
+            run_cands = [root / run] if (run and "/" not in run and run not in (".", "..") and (root / run).is_dir()) else sorted(
+                [d for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")],
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+        except OSError:
+            continue
+        for rdir in run_cands[:20]:
+            try:
+                agents = [d for d in sorted(rdir.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+            except OSError:
+                continue
+            for adir in agents:
+                pdir = adir / problem_id
+                if not pdir.is_dir():
+                    continue
+                sub = sorted([d for d in pdir.glob("run_*") if d.is_dir()], key=lambda p: p.name)
+                if sub and (sub[-1] / "trajectory.json").exists():
+                    return sub[-1] / "trajectory.json", {"run": rdir.name, "agent": adir.name, "problem": problem_id}
+    return None
+
+
+def _read_trace_detail(task_id: str, run: str = "", model: str = "", suite: str = "") -> dict:
     """Return full raw turn-by-turn <think>, tool calls, tool outputs, and Qwen4 loss-mask preview."""
+    if suite == "sregym":
+        hit = _find_sregym_trajectory(task_id, run=run, model=model)
+        if hit:
+            return _parse_atif_trace(hit[0], task_id, hit[1])
+        return {"error": f"SREGym trajectory for {task_id} not found"}
     # An attempt is specific to a teacher and batch. A packed lesson can be a different attempt.
     clean_tid = re.sub(r"#w\d+$", "", task_id)
     base_id = clean_tid.split("__", 1)[0]
@@ -1961,6 +2956,9 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "") -> dict:
                         j = cand
                 if j is not None:
                     return _parse_stdout_trace(j, r)
+    hit = _find_sregym_trajectory(task_id, run=run, model=model)
+    if hit:
+        return _parse_atif_trace(hit[0], task_id, hit[1])
     return {"error": f"Task {task_id} not found"}
 
 
@@ -2679,6 +3677,29 @@ def _resolve_log_source(source: str) -> pathlib.Path | None:
             cand = VAL_STATE_ROOT / run_seg / task_seg / "stdout.jsonl"
             if cand.exists() and VAL_STATE_ROOT in cand.resolve().parents:
                 return cand
+    if source.startswith("sregym:"):
+        tid = source.split(":", 1)[1].strip("/")
+        parts = tid.split("/")
+        if len(parts) == 3 and not any(p in ("", ".", "..") for p in parts):
+            for root in _sregym_result_roots(_detect_sregym_proc()):
+                pdir = root / parts[0] / parts[1] / parts[2]
+                try:
+                    resolved = pdir.resolve()
+                    if not resolved.is_dir() or root.resolve() not in resolved.parents:
+                        continue
+                except OSError:
+                    continue
+                rdirs = sorted([d for d in resolved.glob("run_*") if d.is_dir()], key=lambda p: p.name)
+                if rdirs:
+                    drv = rdirs[-1] / "driver.log"
+                    if drv.exists() and os.access(drv, os.R_OK):
+                        return drv
+                    slogs = sorted(rdirs[-1].glob("sregym_*.log"), key=lambda p: p.stat().st_mtime)
+                    if slogs and os.access(slogs[-1], os.R_OK):
+                        return slogs[-1]
+                pfiles = sorted(resolved.glob("phases_attempt*.jsonl"), key=lambda p: p.name)
+                if pfiles and os.access(pfiles[-1], os.R_OK):
+                    return pfiles[-1]
     return None
 
 
@@ -2742,6 +3763,23 @@ def _format_raw_tail(path: pathlib.Path, source: str, max_lines: int = 80) -> li
             out.append({"kind": "think", "text": f"THINK {live_think.strip()}"})
         if live_text.strip():
             out.append({"kind": "text", "text": f"ANSWER {live_text.strip()}"})
+        return out[-max_lines:]
+    elif path.name.startswith("phases_attempt") and path.suffix == ".jsonl":
+        try:
+            for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not ln.strip():
+                    continue
+                ev = json.loads(ln)
+                ts_s = str(ev.get("ts") or "")
+                hhmm = ts_s[11:19] if len(ts_s) >= 19 else ""
+                phase = ev.get("phase") or "phase"
+                kind = ev.get("event") or ""
+                dur = f" ({float(ev['duration_s']):.1f}s)" if ev.get("duration_s") is not None else ""
+                outcome = f" · {ev['outcome']}" if ev.get("outcome") else ""
+                prefix = f"[{hhmm}] " if hhmm else ""
+                out.append({"kind": "phase", "text": f"{prefix}{phase} {kind}{outcome}{dur}"})
+        except Exception:
+            return []
         return out[-max_lines:]
     else:
         raw = path.read_bytes()[-65536:].decode("utf-8", errors="replace").replace("\r", "\n")
@@ -2867,7 +3905,7 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
 
         if path.startswith("/api/trace/"):
             tid = urllib.parse.unquote(path[len("/api/trace/"):])
-            self._json(200, _read_trace_detail(tid, qs.get("run", [""])[0], qs.get("model", [""])[0]))
+            self._json(200, _read_trace_detail(tid, qs.get("run", [""])[0], qs.get("model", [""])[0], qs.get("suite", [""])[0]))
             return
 
         if path == "/api/stream":

@@ -17,10 +17,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Syntax-check Python backend and swe26 suite
+      - name: Syntax-check Python backend and benchmark suites
         run: |
-          python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py bench/swe26/*.py
-          bash -n bench/swe26/run.sh
+          python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py bench/swe26/*.py bench/sregym/*.py
+          bash -n bench/swe26/run.sh bench/sregym/run.sh
       - name: Syntax-check inline JS (index.html & docs/index.html) and demo shim
         run: |
           node --check docs/demo-shim.js

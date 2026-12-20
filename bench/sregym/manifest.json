@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "suite": "sregym-lite",
+  "default_agent": "stratus",
+  "default_profile": "svelte",
+  "stages": [
+    "diagnosis",
+    "mitigation"
+  ],
+  "core_problems": [
+    "cronjob_sidecar_blocks_completion_hotel_reservation",
+    "edge_request_filter_cpu_saturation",
+    "network_policy_block",
+    "env_variable_shadowing_astronomy_shop",
+    "mutating_webhook_resource_limits_social_network",
+    "finalizer_deadlock_controller_hotel_reservation",
+    "kafka_poison_pill_hol_block",
+    "internal_traffic_policy_local_astronomy_shop",
+    "service_dns_resolution_failure_social_network",
+    "service_wrong_pod_selection_hotel_reservation",
+    "namespace_memory_limit",
+    "valkey_auth_disruption",
+    "secret_rotation_stale_env_credentials_astronomy_shop",
+    "unschedulable_incorrect_port_assignment",
+    "duplicate_pvc_mounts_social_network",
+    "rolling_update_misconfigured_social_network",
+    "search_rate_retry_collapse_hotel_reservation"
+  ],
+  "problems": {
+    "cronjob_sidecar_blocks_completion_hotel_reservation": {
+      "label": "CronJob sidecar block",
+      "app": "Hotel Reservation",
+      "namespace": "hotel-reservation",
+      "category": "Workload",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Non-terminating sidecar prevents CronJob pods from completing and accumulates stuck Jobs"
+    },
+    "edge_request_filter_cpu_saturation": {
+      "label": "Edge filter CPU saturation",
+      "app": "Astronomy Shop",
+      "namespace": "astronomy-shop",
+      "category": "Resilience",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Vulnerable WAF regex in the edge proxy causes catastrophic backtracking and CPU saturation"
+    },
+    "network_policy_block": {
+      "label": "NetworkPolicy block",
+      "app": "Hotel Reservation",
+      "namespace": "hotel-reservation",
+      "category": "Networking",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Deny-all NetworkPolicy isolates the recommendation service while pods stay Running"
+    },
+    "env_variable_shadowing_astronomy_shop": {
+      "label": "Env variable shadowing",
+      "app": "Astronomy Shop",
+      "namespace": "astronomy-shop",
+      "category": "Config",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Shadowed environment variable overrides service configuration at container startup"
+    },
+    "mutating_webhook_resource_limits_social_network": {
+      "label": "Mutating webhook limits",
+      "app": "Social Network",
+      "namespace": "social-network",
+      "category": "Admission",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Mutating admission webhook injects restrictive resource limits onto nginx-thrift pods"
+    },
+    "finalizer_deadlock_controller_hotel_reservation": {
+      "label": "Finalizer deadlock",
+      "app": "Hotel Reservation",
+      "namespace": "hotel-reservation",
+      "category": "RBAC",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Revoked controller RBAC leaves resources stuck in Terminating behind an unremovable finalizer"
+    },
+    "kafka_poison_pill_hol_block": {
+      "label": "Kafka poison pill HOL",
+      "app": "Astronomy Shop",
+      "namespace": "astronomy-shop",
+      "category": "Messaging",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Malformed Kafka record blocks consumer progress via head-of-line retry loop"
+    },
+    "internal_traffic_policy_local_astronomy_shop": {
+      "label": "InternalTrafficPolicy Local",
+      "app": "Astronomy Shop",
+      "namespace": "astronomy-shop",
+      "category": "Networking",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Service internalTrafficPolicy Local drops cross-node requests to backends on other nodes"
+    },
+    "service_dns_resolution_failure_social_network": {
+      "label": "Service DNS failure",
+      "app": "Social Network",
+      "namespace": "social-network",
+      "category": "Networking",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Broken cluster DNS resolution prevents microservice lookups in social-network"
+    },
+    "service_wrong_pod_selection_hotel_reservation": {
+      "label": "Wrong pod selector",
+      "app": "Hotel Reservation",
+      "namespace": "hotel-reservation",
+      "category": "Networking",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Service label selector mismatch leaves endpoints empty or routed to the wrong pods"
+    },
+    "namespace_memory_limit": {
+      "label": "Namespace memory limit",
+      "app": "Hotel Reservation",
+      "namespace": "hotel-reservation",
+      "category": "Quota",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Namespace memory quota or LimitRange blocks pod scheduling or triggers OOM failures"
+    },
+    "valkey_auth_disruption": {
+      "label": "Valkey auth disruption",
+      "app": "Astronomy Shop",
+      "namespace": "astronomy-shop",
+      "category": "Auth",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Mismatched Valkey authentication credentials break cache and cart operations"
+    },
+    "secret_rotation_stale_env_credentials_astronomy_shop": {
+      "label": "Stale rotated secret",
+      "app": "Astronomy Shop",
+      "namespace": "astronomy-shop",
+      "category": "Auth",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Database credentials rotated in Secret while running pods keep stale environment values"
+    },
+    "unschedulable_incorrect_port_assignment": {
+      "label": "Unschedulable hostPort",
+      "app": "Astronomy Shop",
+      "namespace": "astronomy-shop",
+      "category": "Scheduling",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Incorrect port assignment leaves replacement pods stuck in Pending due to port conflict"
+    },
+    "duplicate_pvc_mounts_social_network": {
+      "label": "Duplicate PVC mounts",
+      "app": "Social Network",
+      "namespace": "social-network",
+      "category": "Storage",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Conflicting ReadWriteOnce PVC mount prevents jaeger pods from starting cleanly"
+    },
+    "rolling_update_misconfigured_social_network": {
+      "label": "Misconfigured rollout",
+      "app": "Social Network",
+      "namespace": "social-network",
+      "category": "Workload",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Broken Deployment rolling update strategy or manifest stalls rollout progression"
+    },
+    "search_rate_retry_collapse_hotel_reservation": {
+      "label": "Search retry collapse",
+      "app": "Hotel Reservation",
+      "namespace": "hotel-reservation",
+      "category": "Resilience",
+      "stages": ["diagnosis", "mitigation"],
+      "summary": "Queue, timeout, and retry feedback loop collapses search-to-rate request throughput"
+    }
+  }
+}

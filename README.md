@@ -11,7 +11,7 @@ Local web console for standalone RunPod and Google Colab GPU compute and an opti
 KILN runs as a pure Python standard library server on `http://127.0.0.1:3030/` and supports two independent workflows:
 
 - **Standalone GPU compute on RunPod and Google Colab.** Provision direct-SSH RunPod Pods or Google Colab GPUs and TPUs for any shell, script, notebook, or ColabLLM serving job. You do not need the LoRA pipeline or any dataset.
-- **Optional LoRA training pipeline and bundled `swe26` benchmark.** Run five linked stages covering bug harvesting, teacher trace recording, dataset packing, BF16 LoRA training on RunPod or Colab, and held-out benchmark comparison using the included six-bug [`bench/swe26`](bench/swe26/README.md) suite.
+- **Optional LoRA training pipeline and bundled benchmarks.** Run five linked stages covering bug harvesting, teacher trace recording, dataset packing, BF16 LoRA training on RunPod or Colab, and held-out benchmark comparison using the included six-bug [`bench/swe26`](bench/swe26/README.md) suite and [`bench/sregym`](bench/sregym/README.md) Kubernetes incident suite.
 
 Try the [live interactive demo](https://mattmartinez.github.io/kiln/) in your browser with zero setup and zero billing. It replays [live RunPod Blackwell jobs](https://mattmartinez.github.io/kiln/#model=runpod&step=compute&provider=runpod), Google Colab waterfall requests, Qwen4-35B-A3B and Inkling-2-Mini training runs, and clickable teacher traces.
 
@@ -98,6 +98,7 @@ Read the focused guide for your task:
 - [Request and manage Google Colab GPUs and TPUs](docs/colab-compute.md) for standalone Colab compute, model serving, CLI sessions, and idle shutdown.
 - [Run the optional LoRA training pipeline](docs/lora-pipeline.md) for all five training stages on RunPod or Colab.
 - [Run the bundled `swe26` benchmark suite](bench/swe26/README.md) to build and evaluate local or hosted coding models across six air-gapped open-source pull requests.
+- [Run the bundled `SREGym` wrapper](bench/sregym/README.md) to evaluate Kubernetes incident diagnosis and mitigation across 17 `sregym-lite` problems on isolated Kind clusters.
 - [Reference](docs/reference.md) for CLI flags, environment variables, supported devices, HTTP endpoints, URL fragments, and demo rebuild commands.
 - [Design guide](DESIGN.md) for UI layout, visual tokens, and review rules.
 - [Changelog](CHANGELOG.md) for release history.

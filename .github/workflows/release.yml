@@ -21,8 +21,8 @@ jobs:
           node-version: "22"
       - name: Verify syntax
         run: |
-          python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py bench/swe26/*.py
-          bash -n bench/swe26/run.sh
+          python3 -m py_compile server.py request_gpu.py runpod_gpu.py demo.py scripts/check-unicode.py bench/swe26/*.py bench/sregym/*.py
+          bash -n bench/swe26/run.sh bench/sregym/run.sh
           node --check docs/demo-shim.js
           node --check docs/demo-data.js
           python3 demo.py --check
