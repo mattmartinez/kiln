@@ -1,6 +1,6 @@
 # KILN
 
-Local web console for standalone RunPod and Google Colab GPU compute and an optional five-step LoRA training pipeline.
+Local web console for standalone RunPod and Google Colab GPU compute, an optional five-step LoRA distillation pipeline, and bundled coding and Kubernetes SRE benchmarks.
 
 [![CI](https://github.com/mattmartinez/kiln/actions/workflows/ci.yml/badge.svg)](https://github.com/mattmartinez/kiln/actions/workflows/ci.yml)
 [![Agent Security](https://github.com/mattmartinez/kiln/actions/workflows/agent-security.yml/badge.svg)](https://github.com/mattmartinez/kiln/actions/workflows/agent-security.yml)
@@ -8,14 +8,88 @@ Local web console for standalone RunPod and Google Colab GPU compute and an opti
 [![Latest Release](https://img.shields.io/github/v/release/mattmartinez/kiln?style=for-the-badge&color=2ea043)](https://github.com/mattmartinez/kiln/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue?style=for-the-badge)](LICENSE)
 
-KILN runs as a pure Python standard library server on `http://127.0.0.1:3030/` and supports two independent workflows:
+KILN runs as a zero-dependency Python 3.10+ standard library server (`server.py` + `index.html`) bound to `http://127.0.0.1:3030/`. Every screen leads with what is running, what is billing, and what you can do next without scrolling or digging through dialogs.
 
-- **Standalone GPU compute on RunPod and Google Colab.** Provision direct-SSH RunPod Pods or Google Colab GPUs and TPUs for any shell, script, notebook, or ColabLLM serving job. You do not need the LoRA pipeline or any dataset.
-- **Optional LoRA training pipeline and bundled benchmarks.** Run five linked stages covering bug harvesting, teacher trace recording, dataset packing, BF16 LoRA training on RunPod or Colab, and held-out benchmark comparison using the included six-bug [`bench/swe26`](bench/swe26/README.md) suite and [`bench/sregym`](bench/sregym/README.md) Kubernetes incident suite.
+Try the [live interactive demo](https://mattmartinez.github.io/kiln/) in your browser with zero setup and zero billing:
 
-Try the [live interactive demo](https://mattmartinez.github.io/kiln/) in your browser with zero setup and zero billing. It replays [live RunPod Blackwell jobs](https://mattmartinez.github.io/kiln/#model=runpod&step=compute&provider=runpod), Google Colab waterfall requests, Qwen4-35B-A3B and Inkling-2-Mini training runs, and clickable teacher traces.
+- [Live RunPod Blackwell pod and dual billing](https://mattmartinez.github.io/kiln/#model=runpod&step=compute&provider=runpod)
+- [Google Colab waterfall capacity search](https://mattmartinez.github.io/kiln/#model=waterfall&step=compute&provider=colab)
+- [Qwen4-35B-A3B BF16 LoRA training and lesson filmstrip](https://mattmartinez.github.io/kiln/#model=qwen4&step=train)
+- [Held-out `swe26` leaderboard (41 verified runs)](https://mattmartinez.github.io/kiln/#model=done&step=exam)
+- [Kubernetes `SREGym` diagnosis and mitigation view](https://mattmartinez.github.io/kiln/#model=done&step=exam&suite=sregym)
 
 ![KILN live training replay showing progress, SVG loss curve, GPU readings, and newest-first training log](docs/preview-train.png)
+
+## What KILN does
+
+KILN combines three independent workflows in one local console. You can use standalone GPU compute without any training dataset, run the bundled benchmarks against your own local or hosted models, or drive the full distillation loop end to end.
+
+### 1. Standalone GPU and TPU compute (`00 GPU compute`)
+
+Provision, inspect, connect to, serve models on, and shut down cloud hardware across two providers without leaving the console.
+
+- **Separate RunPod and Colab billing telemetry.** The top telemetry strip reports RunPod hourly USD rate and prepaid balance separately from Google Colab compute units (CU), estimates balance runway alongside active training ETA, and states explicitly whenever a provider is not billing.
+- **RunPod Pods over REST API v2 (`runpod_gpu.py`).** Launch direct-SSH pods (`runpod/pytorch:3.1.0-cu1281-torch2121-ubuntu2404`, PyTorch 2.12.1 and CUDA 12.8.1) on Secure or Community Cloud, either targeting a single GPU or using `AUTO` waterfall fallback. KILN sets up Ed25519 SSH keys automatically, configures server-side `stopAt` failsafes, masks pod IDs and direct SSH endpoints behind **Reveal** while keeping one-click **Copy SSH** available, and separates **Stop training** from named **Terminate pod** actions.
+- **Four-layer RunPod idle watchdog.** Before counting idle time toward automatic pod termination, KILN checks managed jobs, active external RunPod training logs (`logs/runpod*-train.log`), local SSH or runner processes targeting the pod, and live NVML GPU utilization at or above 10 percent.
+- **Google Colab GPUs and TPUs (`request_gpu.py`).** Request a single device or run automatic `WATERFALL` capacity retries across G4, H100, and A100 High-RAM with a newest-first attempt log showing HTTP 503 and 429 reasons. Assigned VMs bind directly to session `kiln-g4` in `google-colab-cli` for `colab exec`, `colab upload`, and `colab download`.
+- **ColabLLM model serving and SKU catalog.** Browse all runnable **Colab model SKUs** by model, quantization, hardware, context length, verification status, and estimated hourly CU rate, then serve compatible models on a new or attached Colab VM with live Hugging Face download and weight-loading progress.
+- **Persistent idle shutdown policies.** Configure automatic idle termination from 1 to 240 minutes independently for RunPod and Colab. Settings persist across restarts in `~/.local/state/kiln/idle-settings.json`.
+
+### 2. Optional five-stage LoRA distillation pipeline (`01` through `05`)
+
+Turn real merged GitHub pull requests into verified training lessons, train BF16 LoRA adapters on rented GPUs, and verify generalization on held-out tasks.
+
+| Stage | Runs on | What KILN does |
+| --- | --- | --- |
+| **01 Find bugs** | Local CPU, RAM, disk | Launches `harvest.py`, filters verified merged PRs by language, repository, or search query, links directly to GitHub PRs, and enforces exclusion of held-out exam PRs. |
+| **02 Record** | Teacher API + offline sandbox | Runs parallel `collect.py` workers, detects the actual teacher model ID and reasoning effort from each worker's `stdout.jsonl` assistant events, tracks per-task phase, turns, tokens, and API spend, and opens raw worker logs or saved traces on click. |
+| **03 Pack** | Local CPU and disk ($0) | Exports passing trajectories via `export_sft.py` into a clean JSONL dataset, verifies zero overlap with held-out exam PRs, plots token length distributions, and lets you inspect exact loss-masked turns (assistant responses trained, prompts and tool output context only). |
+| **04 Train** | RunPod Pod or Colab G4, H100, A100 High-RAM | Configures epochs, gradient accumulation, overlapping training windows, learning rate (with plain decimal preview), and optional completion shutdown. Streams live Stage 1 SFT and Stage 2 DPO or SimPO telemetry, SVG loss curves with a five-step median, newest-first logs, external CLI training logs, and a three-frame **Lesson filmstrip** (failing test, teacher patch, passing test). |
+| **05 Compare** | Local eval suites | Compares completed and live runs across **`swe26`**, **`swe26-val`**, and **`SREGym`**, tracks downloaded adapters, inspects full trajectories, and exports shareable PNG scorecards. |
+
+### 3. Bundled agent benchmarks and live tracking (`bench/swe26/` and `bench/sregym/`)
+
+KILN ships two runnable benchmark suites in the repository and reads their results automatically when custom benchmark directories are not configured.
+
+- **`swe26` (`bench/swe26/`).** Six post-cutoff open-source Python pull requests across SymPy, NetworkX, mypy, and Django (plus one optional stretch task). `build.py` clones each repository dynamically at its parent commit, strips git history, vendors pure-Python test dependencies into `.vendor/`, and extracts hidden regression tests. `run.sh` runs `omp` inside air-gapped Linux (`systemd-run` + `bwrap`) or macOS (`sandbox-exec`) sandboxes against any local OpenAI-compatible server or hosted API via included localhost proxies (`openai_local_proxy.py`, `anthropic_local_proxy.py`, `allowlist_connect_proxy.py`). KILN tracks active `swe26` runs live, highlights candidate vs baseline pass matrices, and generates PNG result cards via **Copy results**.
+- **`swe26-val`.** Tracks live and completed 18-bug held-out validation runs between training iterations with per-bug baseline deltas and live worker logs.
+- **`SREGym` (`bench/sregym/`).** Includes the 17-problem `sregym-lite` Kubernetes incident catalog (`Hotel Reservation`, `Social Network`, `Astronomy Shop`), an isolated 4-node Kind + Calico wrapper (`run.sh` uses a dedicated kubeconfig under `/tmp/sregym-kiln/kubeconfig` and never modifies `~/.kube/config`, with `SREGYM_SUDO=auto`, local OpenAI-compatible routing, and post-run ownership recovery), and `report.py` for summary tables and `--ingest` normalization. On **05 Compare**, KILN auto-focuses live SREGym runs above the fold with a pulsing `LIVE` badge, 7-stage phase pipeline (`Deploy` to `Cleanup`), ticking elapsed timer, live `omp.jsonl`, `driver.log`, and `phases_attempt*.jsonl` streaming, separate **Diagnosis** and **Mitigation** outcomes, TTL and TTM timings, `svelte` vs `full` profile badges, and ATIF-v1.7 trajectory inspection.
+
+### 4. Safety, privacy, and local-first architecture
+
+- **Zero runtime dependencies.** Pure Python standard library (`ThreadingHTTPServer` + Server-Sent Events) serving one self-contained `index.html` with local monospace fonts and zero external CDNs.
+- **Explicit billing and termination guardrails.** Every `POST` control route requires same-origin `Origin` and `Host` matching plus `X-Kiln-Control: 1`. Billable launches require `confirm_billing: true`, terminations require `confirm_terminate: true`, and confirmation dialogs name the target resource, active step loss, and hourly rate before action.
+- **Secret and endpoint protection.** RunPod keys are stored locally with `0600` permissions (`~/.local/state/kiln/runpod-api-key`) and redacted alongside API tokens and URLs in log output. Pod IDs and direct SSH hosts stay hidden from both the screen and DOM `data-*` attributes until clicked.
+- **Local rig visibility.** The left command rail monitors local NVIDIA GPU memory via `nvidia-smi` and host memory via `/proc/meminfo`.
+
+## What KILN supports
+
+### Cloud compute hardware
+
+| Provider | Supported devices | Provisioning modes | Billing unit |
+| --- | --- | --- | --- |
+| **RunPod Pods** | RTX PRO 6000 Blackwell Server (96 GB), RTX PRO 6000 Blackwell Workstation (96 GB), H100 NVL (94 GB), H100 80GB HBM3 (80 GB), A100 SXM4 80GB (80 GB) | Single GPU or `AUTO` waterfall on Secure or Community Cloud | Prepaid USD ($/hr) |
+| **Google Colab** | G4 (96 GB), H100 (80 GB), A100 High-RAM (80 GB), A100 (40 GB), L4 (24 GB), T4 (16 GB), T4 High-RAM (16 GB), TPU v6e-1 (32 GB), TPU v5e-1 (16 GB) | Single GPU or TPU, `WATERFALL` across G4, H100, and A100 High-RAM, or ColabLLM model serving | Compute units (CU/hr) |
+
+### Built-in LoRA student presets and training stages
+
+| Student preset | Base model | Targeted modules | Default window | Training stages tracked |
+| --- | --- | --- | --- | --- |
+| **Qwen4-35B-A3B** | `Qwen/Qwen4-35B-A3B` | 250 projections across 40 layers (GDN and ATTN), 41 GB word table pinned in host RAM (`r=32`, `alpha=32`) | 16,384 tokens (8,192 on 80 GB GPUs) | Stage 1 BF16 LoRA SFT, Stage 2 DPO and SimPO |
+| **Inkling-2-Mini** | `thinkingmachines/Inkling-2-Mini` | 96 attention modules on GPU (`r=32`, `alpha=64`) | 4,096 tokens | Stage 1 BF16 LoRA SFT, Stage 2 DPO and SimPO |
+
+### Benchmark suites and agent formats
+
+| Suite | Scope | Agent and log formats | Live console support |
+| --- | --- | --- | --- |
+| **`swe26`** | 6 core post-cutoff Python PRs + 1 stretch task | `omp` (`stdout.jsonl`) via local OpenAI-compatible servers (`llama-server`, Basalt, vLLM, MLX) or air-gap cloud proxies | Live progress, per-bug scorecard, candidate vs baseline matrix, trace inspector, PNG export |
+| **`swe26-val`** | 18 held-out validation PRs | `run_swe26_val.py` + `stdout.jsonl` | Live worker cards, per-bug baseline deltas, trace inspector |
+| **`SREGym`** | 17 `sregym-lite` Kubernetes incident tasks | `stratus`, `omp` (`omp.jsonl`), `claudecode`, `codex`, `opencode`, `phases_attempt*.jsonl`, `driver.log`, `sregym_*.log`, ATIF-v1.7 `trajectory.json` | Auto-focused live run banner, 7-stage phase pipeline, ticking elapsed timer, Diagnosis and Mitigation matrix, `svelte` vs `full` profile badges, ATIF trace viewer |
+
+### Host platforms
+
+- **Linux:** Full support across RunPod, Google Colab, local `nvidia-smi` and `/proc/meminfo` rig telemetry, `systemd-run` + `bwrap` air-gapped `swe26` sandboxes, and Docker + Kind + Calico `SREGym` clusters.
+- **macOS:** Supports `server.py`, RunPod Pods, Google Colab, and Seatbelt (`sandbox-exec`) localhost-only sandboxes for `swe26`.
 
 ## Quick start
 
@@ -89,6 +163,10 @@ Monitor active workers with automatic teacher model detection from `stdout.jsonl
 Select a student model and any connected RunPod pod or Colab GPU, then adjust epochs, gradient accumulation, training windows, learning rate, and completion shutdown in one open panel. **Stop VM or terminate pod when finished** defaults to unchecked so you can train a second student on the same GPU while the 10-minute idle timer guards against forgotten sessions. Below the live log, Step 4 displays a three-frame lesson filmstrip showing the failing test, teacher patch, and passing test when evidence is present.
 
 ![KILN Step 4 Train setup showing compute target selection, always-open training parameters, and unchecked completion shutdown default](docs/preview-train-setup.png)
+
+### Compare benchmark runs (`swe26`, `swe26-val`, and `SREGym`)
+
+Switch between **swe26**, **swe26-val**, and **SREGym** at the top of **05 Compare**. Inspect live runs above the fold, compare any two `swe26` runs side by side, drill into SREGym Diagnosis and Mitigation outcomes with ATIF-v1.7 trajectories, or export a PNG summary card. See the [live `swe26` leaderboard](https://mattmartinez.github.io/kiln/#model=done&step=exam) and [live `SREGym` view](https://mattmartinez.github.io/kiln/#model=done&step=exam&suite=sregym) in the interactive demo.
 
 ## Documentation
 
