@@ -1,0 +1,13 @@
+.git
+.github
+__pycache__
+*.pyc
+docs
+skills
+scripts
+deploy
+*.log
+*.jsonl
+*.safetensors
+.venv
+venv

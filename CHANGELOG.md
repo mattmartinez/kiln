@@ -2,16 +2,27 @@
 
 All notable changes to KILN are listed in this file.
 
-## Unreleased
+## v0.4.0, 2026-12-20
 
+- Rebuilt the console around one decision per workspace:
+  - Moved RunPod and Colab billing states into the header (`RunPod $2.69/hr`, `Colab not billing`), removed the six-cell telemetry strip, grouped the rail into **Workspace**, **Training**, and **Benchmarks**, and replaced the footer's duplicate counts with the last refresh time.
+  - Added a decision panel to **01 Find bugs**, **02 Record**, **03 Pack**, and **04 Train**. During a run, **04 Train** states the finish margin against the pod stop time or balance runway and the estimated remaining compute cost, with a **Show calculation** breakdown. It withholds **On track** when a stop time or balance is unknown and warns when a limit lands before the estimated finish.
+  - Counted completed updates the same way on **00 GPU compute**, **04 Train**, the rail, and the progress bar, and labelled the in-flight step and microbatch separately.
+  - Split **04 Train** evidence into **Loss**, **Current lesson**, **Metrics**, and **Event log** tabs. Added a pinned **Selected update** readout, a **Full run** chart toggle, a dotted raw-loss line, and labelled caption windows. Folded parameter explanations behind **Explain** while keeping the shutdown choice visible.
+  - Added cost per verified lesson, verification rate, and a **Failed check** column to **02 Record**, and laid workers out one per row on wide screens.
+  - Replaced the constant `eval_lock_ok` with an `eval_overlap` check in `server.py` that compares packed lessons with the `swe26` manifest by repository and PR number. **03 Pack** shows the result, its scope, and a token-mask legend.
+  - Added a **Track packed lesson** bar on **03 Pack** (and across **01**–**04** when actively following a lesson, hidden on **05 Compare**) displaying dataset context, `repo #PR · lang · PR title` labels, `01`–`04` stage chips, **Open trace**, **Clear**, `follow=` deep links, and a `/api/lesson/steps` route reading training steps from the full log.
+  - Led **05 Compare** with losses: tie verdicts name gained and lost fixes, a per-task table lists lost tasks first, a third run under the same model label is offered as a check, API cost reads **Local** or **Not reported** instead of `$0.00`, redundant `<model>-` prefixes are stripped from run titles, the live worker panel omits duplicated thinking excerpts and wraps long bash commands cleanly, and `duration()` rounds seconds before dividing into minutes.
+  - Kept one filled orange action per workspace, moved **Launch RunPod pod** below its settings and price, kept the desktop top bar single-line at 1280px, and removed repeated rates from titles, provider tabs, and the terminate label.
 - Added first-class **SREGym** benchmark support on **05 Compare** alongside `swe26` and `swe26-val`:
   - Bundled [`bench/sregym/`](bench/sregym/README.md) with the 17-problem `sregym-lite` `manifest.json`, an isolated Kind + Calico `run.sh` wrapper (never modifying `~/.kube/config`, with `SREGYM_SUDO=auto` and artifact ownership recovery), and `report.py` summary and `--ingest` normalizer.
   - Added `_read_sregym_state()` (`exam.sregym`), live process and `phases_attempt*.jsonl` detection, `/api/logs?source=sregym:...` streaming (`driver.log` and phase logs), and `/api/trace/<problem>?suite=sregym` ATIF-v1.7 trajectory parsing in `server.py`.
   - Added an **SREGym** suite tab in `index.html` and `docs/index.html` with auto-focused live run visibility (`LIVE` indicator, phase timeline, live elapsed timer, inline log tail, and jump-to-live banner when browsing history), separate Diagnosis and Mitigation columns, TTL and TTM, token and cost breakdowns, `svelte` vs `full` profile badges, and a sanitized public smoke-test replay in `docs/demo-data.js`.
   - Added unified live SREGym batch merging across `results.jsonl` and active run directories (suppressing stray timestamp-folder rows) plus live `omp.jsonl` and non-Stratus log and metric discovery in `server.py`.
 - Bundled the runnable air-gapped six-bug `swe26` benchmark suite under `bench/swe26/` (`manifest.json`, `build.py`, `run.sh`, `report.py`, localhost air-gap proxies, and `README.md`), with automatic `SWE26_DIR` fallback in `server.py` when `KILN_SWE26_DIR` is unset and `$KILN_BENCH_DIR/swe26` does not exist.
-- Added live in-progress `swe26` final-exam tracking on **05 Compare** alongside `swe26-val`, skipping `bash -c` wrapper shells and reading `SWE26_MODEL_LABEL` from `/proc/<pid>/environ`.
-- Updated the public GitHub Pages demo (`docs/demo-data.js`) **05 Compare** leaderboard to 41 verified `swe26` evaluations, including the 5/6 local 16 GB record (`muse-glimmer-1.5-30b-nvfp4-basalt-0spill`), four consecutive 4/6 `muse-glimmer-1.5-30b-q4k` runs, `muse-glimmer-1.5-30b-nvfp4-basalt` (2/6), and `swift-inkling-2-mini-nvfp4` (2/6).
+- Added live in-progress `swe26` final-exam tracking on **05 Compare** alongside `swe26-val`, skipping `bash -c` wrapper shells, reading `SWE26_MODEL_LABEL` from `/proc/<pid>/environ`, merging and deduplicating `results.jsonl` across both configured `KILN_BENCH_DIR` and bundled `bench/` directories, falling back to on-disk `check.txt` + `stdout.jsonl` when a completed bug has not yet been flushed to JSONL, and aligning `bench/swe26/run.sh` and `bench/sregym/run.sh` default `RESULTS_FILE` resolution with `server.py`.
+- Added `Dockerfile`, `.dockerignore`, `deploy/k3s/kiln.yaml`, and `docs/k3s.md` for a loopback-only k3s deployment reached with `kubectl port-forward`, and included them in release archives.
+- Updated the public GitHub Pages demo (`docs/demo-data.js`) **05 Compare** leaderboard to 41 verified `swe26` evaluations and refreshed all `README.md` screenshots and the `1200x630` OpenGraph card from the public replay.
 
 ## v0.3.1, 2026-12-17
 

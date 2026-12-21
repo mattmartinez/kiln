@@ -122,6 +122,7 @@ Billable endpoints require `"confirm_billing": true` in the JSON body. Terminati
 | `GET /` and `GET /index.html` | None | Serves `index.html` with `Cache-Control: no-store`. |
 | `GET /api/state` | `force_colab=1` refreshes RunPod and Colab immediately | Full JSON snapshot of tools, local rig, RunPod state, Colab state, compute catalog, all five stages, lesson filmstrip, and managed jobs. |
 | `GET /api/logs` | `source` (`runpod_vm`, `runpod_train`, `colab_vm`, `colabllm`, `g4_train`, `harvest`, `collect_batch`, `collect_proxy`, `worker:<task>`, `exam:<run>/<task>`, `val:<run>/<task>`, or `sregym:<run>/<agent>/<problem>`) | Up to 90 recent formatted and redacted log events for the selected source. |
+| `GET /api/lesson/steps` | `id` lesson ID and `source` (`g4_train` or `runpod_train`) | Steps whose microbatches included the lesson, read from the whole training log. |
 | `GET /api/trace/<task_id>` | Optional `run`, `model`, and `suite` (`sregym` for ATIF-v1.7 trajectories) | Full message list and metadata for one packed lesson, teacher attempt, or SREGym trajectory. |
 | `GET /api/stream` | `source` log identifier | Server-Sent Events stream emitting up to 70 recent log events on change. |
 
@@ -159,6 +160,7 @@ Use hash parameters in both the local console and the public demo to open a spec
 | `suite` | `#step=exam&suite=sregym` | Selects `swe26`, `val`, or `sregym` inside **05 Compare**. |
 | `model` | `#model=runpod&step=compute` | In the public demo, loads `runpod`, `qwen4`, `inkling`, `waterfall`, or `done`. |
 | `trace` | `#trace=train_go_caddy_8227` | Opens the lesson inspector dialog for the given task ID. |
+| `follow` | `#step=pack&follow=train_go_caddy_8227` | Follows one packed lesson across training stages **01**–**04** from the **Track packed lesson** bar. |
 
 ## Teacher log format
 
@@ -181,6 +183,7 @@ Step 2 detects the active teacher model automatically from each worker's `stdout
 | `docs/` | GitHub Pages demo files `docs/index.html`, `docs/demo-data.js`, and `docs/demo-shim.js`, plus screenshots and guides. |
 | `bench/swe26/` | Bundled air-gapped six-bug `swe26` benchmark suite (`manifest.json`, `build.py`, `run.sh`, `report.py`, air-gap proxies, and `README.md`). |
 | `bench/sregym/` | Bundled SREGym-Lite 17-problem catalog, isolated Kind wrapper, result normalizer, and documentation (`manifest.json`, `run.sh`, `report.py`, `README.md`). |
+| `Dockerfile` and `deploy/k3s/kiln.yaml` | Container image and loopback-only k3s deployment described in `docs/k3s.md`. |
 | `VERSION` | Single-line semantic version string kept in sync with `#version` in `index.html`. |
 | `skills/kiln/SKILL.md` | Agent onboarding and safe-operation skill scanned by the Agent Security workflow. |
 | `scripts/check-unicode.py` | Scans tracked text files for invisible, bidirectional, or tag Unicode characters. |

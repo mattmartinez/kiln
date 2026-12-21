@@ -22,7 +22,18 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 CACHE="${SWE26_CACHE:-$HOME/.cache/swe26}"
 TASKS_ROOT="$CACHE/tasks"
 OUT_ROOT="${SWE26_OUT_ROOT:-$HOME/.local/state/llm-eval/swe26}"
-RESULTS_FILE="${SWE26_RESULTS:-$HERE/results.jsonl}"
+if [[ -n "${SWE26_RESULTS:-}" ]]; then
+  RESULTS_FILE="$SWE26_RESULTS"
+elif [[ -n "${KILN_SWE26_DIR:-}" ]]; then
+  RESULTS_FILE="${KILN_SWE26_DIR%/}/results.jsonl"
+elif [[ -n "${KILN_BENCH_DIR:-}" && -d "${KILN_BENCH_DIR%/}/swe26" ]]; then
+  RESULTS_FILE="${KILN_BENCH_DIR%/}/swe26/results.jsonl"
+elif [[ -d "$HOME/bench/swe26" ]]; then
+  RESULTS_FILE="$HOME/bench/swe26/results.jsonl"
+else
+  RESULTS_FILE="$HERE/results.jsonl"
+fi
+mkdir -p "$(dirname "$RESULTS_FILE")"
 MODELS_YML="${SWE26_MODELS_YML:-}"
 NATIVES="$HOME/.local/state/omp-sandbox/natives"
 

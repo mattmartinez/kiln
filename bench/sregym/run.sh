@@ -17,7 +17,18 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
-RESULTS_FILE="${SREGYM_RESULTS:-$HERE/results.jsonl}"
+if [[ -n "${SREGYM_RESULTS:-}" ]]; then
+  RESULTS_FILE="$SREGYM_RESULTS"
+elif [[ -n "${KILN_SREGYM_DIR:-}" ]]; then
+  RESULTS_FILE="${KILN_SREGYM_DIR%/}/results.jsonl"
+elif [[ -n "${KILN_BENCH_DIR:-}" && -d "${KILN_BENCH_DIR%/}/sregym" ]]; then
+  RESULTS_FILE="${KILN_BENCH_DIR%/}/sregym/results.jsonl"
+elif [[ -d "$HOME/bench/sregym" ]]; then
+  RESULTS_FILE="$HOME/bench/sregym/results.jsonl"
+else
+  RESULTS_FILE="$HERE/results.jsonl"
+fi
+mkdir -p "$(dirname "$RESULTS_FILE")"
 CACHE_DIR="${SREGYM_CACHE_DIR:-$HOME/.cache/sregym}"
 CLUSTER_NAME="${SREGYM_CLUSTER:-sregym-kiln}"
 CLUSTER_MODE="${SREGYM_CLUSTER_MODE:-reuse}"   # reuse | fresh | ephemeral | existing

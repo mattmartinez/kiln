@@ -86,6 +86,58 @@ SREGYM_RESULTS_PATH = pathlib.Path(
     os.environ.get("SREGYM_RESULTS", str(SREGYM_DIR / "results.jsonl"))
 ).expanduser()
 SREGYM_MANIFEST_PATH = SREGYM_DIR / "manifest.json"
+
+
+def _unique_existing_paths(*paths: pathlib.Path) -> list[pathlib.Path]:
+    """Return distinct existing paths ordered oldest-mtime first so newest writes win."""
+    found: list[tuple[int, pathlib.Path]] = []
+    seen: set[str] = set()
+    for p in paths:
+        try:
+            st = p.stat()
+            key = str(p.resolve())
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            found.append((st.st_mtime_ns, p))
+    found.sort(key=lambda item: item[0])
+    return [p for _, p in found]
+
+
+def _swe26_results_paths() -> list[pathlib.Path]:
+    return _unique_existing_paths(SWE26_RESULTS_PATH, BUNDLED_SWE26 / "results.jsonl")
+
+
+def _sregym_results_paths() -> list[pathlib.Path]:
+    return _unique_existing_paths(SREGYM_RESULTS_PATH, BUNDLED_SREGYM / "results.jsonl")
+
+
+def _read_swe26_rows() -> list[dict]:
+    """Read and deduplicate swe26 JSONL rows across configured and bundled results files."""
+    dedup: dict[tuple[str, str, str], dict] = {}
+    for path in _swe26_results_paths():
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for ln in lines:
+            if not ln.strip():
+                continue
+            try:
+                r = json.loads(ln)
+            except Exception:
+                continue
+            model = str(r.get("model") or "")
+            run = str(r.get("run") or "")
+            task = str(r.get("task") or "")
+            if not task:
+                continue
+            k = (model, run, task)
+            if k in dedup:
+                del dedup[k]
+            dedup[k] = r
+    return list(dedup.values())
 SFT_JSONL_PATH = pathlib.Path(
     os.environ.get("KILN_SFT_JSONL", str(TRAIN_DIR / "sft_kimi_polyglot.jsonl"))
 ).expanduser()
@@ -1337,6 +1389,42 @@ def _read_collect_state() -> dict:
     }
 
 
+def _eval_overlap(items: list[dict]) -> dict:
+    """Compare packed lessons with the swe26 exam manifest by repository and PR number.
+
+    This is an exact identity check. It does not detect similar code, cover another
+    benchmark, or vouch for a dataset packed elsewhere.
+    """
+    try:
+        tasks = json.loads((SWE26_DIR / "manifest.json").read_text(encoding="utf-8")).get("tasks") or {}
+    except Exception:
+        return {"status": "unchecked", "reason": "The swe26 manifest could not be read, so packed lessons were not compared with exam PRs."}
+    exam: set[tuple[str, int]] = set()
+    for spec in (tasks.values() if isinstance(tasks, dict) else tasks):
+        try:
+            exam.add((str(spec["repo"]).strip().lower(), int(spec["pr"])))
+        except Exception:
+            continue
+    if not exam:
+        return {"status": "unchecked", "reason": "The swe26 manifest lists no repository and PR pairs to compare against."}
+    pairs: dict[tuple[str, int], str] = {}
+    unidentified = 0
+    for it in items:
+        try:
+            repo = str(it["repo"]).strip().lower()
+            key = (repo, int(it["pr"]))
+        except Exception:
+            unidentified += 1
+            continue
+        if not repo or repo == "none":
+            unidentified += 1
+            continue
+        pairs.setdefault(key, it.get("id", ""))
+    matches = [{"repo": repo, "pr": pr, "id": lesson} for (repo, pr), lesson in sorted(pairs.items()) if (repo, pr) in exam]
+    return {"status": "checked", "suite": "swe26", "checked": len(pairs), "exam_prs": len(exam),
+            "unidentified": unidentified, "matches": matches}
+
+
 def _read_curate_state() -> dict:
     sft_exists = SFT_JSONL_PATH.exists()
     exported_cnt = 0
@@ -1378,6 +1466,7 @@ def _read_curate_state() -> dict:
                 "approx_tokens": tk,
                 "think_tokens": int(st.get("think_chars") or 0) // 4,
             })
+    overlap = _eval_overlap(items)
     return {
         "sft_path": str(SFT_JSONL_PATH),
         "sft_exists": sft_exists,
@@ -1388,7 +1477,8 @@ def _read_curate_state() -> dict:
         "total_tokens": total_tokens,
         "total_think_tokens": total_think_tok,
         "items": items,
-        "eval_lock_ok": True,
+        "eval_overlap": overlap,
+        "eval_lock_ok": overlap["status"] == "checked" and not overlap["matches"],
     }
 
 
@@ -1422,15 +1512,7 @@ def _read_adapters_state() -> dict:
 
 
 def _read_swe26_state() -> dict:
-    rows = []
-    if SWE26_RESULTS_PATH.exists():
-        for ln in SWE26_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not ln.strip():
-                continue
-            try:
-                rows.append(json.loads(ln))
-            except Exception:
-                pass
+    rows = _read_swe26_rows()
     core_tasks = [
         "swe26_sympy_cse",
         "swe26_sympy_polycyclic",
@@ -1554,6 +1636,96 @@ def _parse_swe26_run_proc(proc: dict) -> tuple[int, list[str]] | None:
     return None
 
 
+_SWE26_CHECK_CACHE: dict[str, tuple[int, int, int, int, dict]] = {}
+
+
+def _read_swe26_task_fallback(task_dir: pathlib.Path) -> dict | None:
+    """Read completed swe26 task outcome directly from check.txt + stdout.jsonl if JSONL was not flushed."""
+    cpath = task_dir / "check.txt"
+    try:
+        cst = cpath.stat()
+    except OSError:
+        return None
+    if cst.st_size <= 0:
+        return None
+    jpath = task_dir / "stdout.jsonl"
+    try:
+        jst = jpath.stat()
+        jm, js = jst.st_mtime_ns, jst.st_size
+    except OSError:
+        jm, js = 0, 0
+    key = str(task_dir)
+    cached = _SWE26_CHECK_CACHE.get(key)
+    if cached and cached[:4] == (cst.st_mtime_ns, cst.st_size, jm, js):
+        return dict(cached[4])
+    try:
+        chk = cpath.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    p2p = "PASS  pass_to_pass" in chk
+    f2p = "PASS  fail_to_pass" in chk
+    has_marker = ("pass_to_pass" in chk) or ("fail_to_pass" in chk)
+    m_score = re.search(r"SCORE\s+(\d+)/(\d+)", chk)
+    if has_marker:
+        passed = p2p and f2p
+    elif m_score:
+        passed = int(m_score.group(2)) > 0 and int(m_score.group(1)) >= int(m_score.group(2))
+    else:
+        return None
+    turns = tools = 0
+    first_ts: float | None = None
+    if js > 0:
+        try:
+            with jpath.open("r", encoding="utf-8", errors="replace") as fh:
+                for ln in fh:
+                    if first_ts is None and '"timestamp"' in ln:
+                        try:
+                            ev0 = json.loads(ln)
+                            ts_s = ev0.get("timestamp")
+                            if isinstance(ts_s, str):
+                                first_ts = datetime.datetime.fromisoformat(ts_s.replace("Z", "+00:00")).timestamp()
+                            elif isinstance(ts_s, (int, float)):
+                                first_ts = float(ts_s) / (1000.0 if float(ts_s) > 1e12 else 1.0)
+                        except Exception:
+                            pass
+                    if '"turn_end"' in ln:
+                        turns += 1
+                    elif '"tool_execution_start"' in ln:
+                        tools += 1
+        except OSError:
+            pass
+    secs = None
+    if first_ts is not None:
+        end_t = (jm / 1e9) if jm else cst.st_mtime
+        if end_t >= first_ts:
+            secs = int(round(end_t - first_ts))
+    rec = {
+        "passed": passed,
+        "turns": turns or None,
+        "tools": tools or None,
+        "secs": secs,
+        "timed_out": False,
+    }
+    _SWE26_CHECK_CACHE[key] = (cst.st_mtime_ns, cst.st_size, jm, js, rec)
+    return dict(rec)
+
+
+def _resolve_swe26_run_dir(model: str, run: str, active_worker: dict | None) -> str:
+    if active_worker and active_worker.get("run"):
+        return str(active_worker["run"])
+    if model and run:
+        cand = f"{model}_{run}"
+        if (SWE26_STATE_ROOT / cand).is_dir():
+            return cand
+    if run and SWE26_STATE_ROOT.is_dir():
+        suffix = "_" + run
+        matches = [d for d in SWE26_STATE_ROOT.iterdir() if d.is_dir() and d.name.endswith(suffix)]
+        if matches:
+            matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            return matches[0].name
+    return f"{model}_{run}"
+
+
 def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | None:
     """Detect active or partial 6-bug swe26 final-exam runs from swe26/run.sh + SWE26_STATE_ROOT + results.jsonl."""
     raw_swe_procs = _proc_running("swe26/run.sh")
@@ -1671,13 +1843,17 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
     base_map = by_run.get(base_key, {}) if base_key else {}
 
     active_tid = active_worker["task"] if active_worker else ""
-    run_dir_name = active_worker["run"] if active_worker else f"{focus_key[0]}_{focus_key[1]}"
+    run_dir_name = _resolve_swe26_run_dir(focus_key[0], focus_key[1], active_worker)
     task_rows = []
     passed_cnt = 0
     failed_cnt = 0
     base_same_passed = 0
     for tid in task_order:
         rec = focus_map.get(tid)
+        if (not rec or rec.get("passed") is None) and not (is_active and tid == active_tid):
+            fb = _read_swe26_task_fallback(SWE26_STATE_ROOT / run_dir_name / tid)
+            if fb is not None:
+                rec = fb
         brec = base_map.get(tid)
         spec = swe_meta.get(tid) or {}
         repo_full = spec.get("repo") or ""
@@ -2670,11 +2846,11 @@ def _read_sregym_state() -> dict:
                 return has_trace, has_log, (f"sregym:{artifacts_dir}" if has_log else None)
         return False, False, None
 
-    # 1. Read normalized rows from SREGYM_RESULTS_PATH (bench/sregym/results.jsonl)
+    # 1. Read normalized rows across configured and bundled SREGym results.jsonl files
     grouped: dict[tuple[str, str, str, str], dict] = {}
     recorded_dir_agents: set[tuple[str, str]] = set()
-    if SREGYM_RESULTS_PATH.exists():
-        for ln in SREGYM_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines():
+    for sregym_res in _sregym_results_paths():
+        for ln in sregym_res.read_text(encoding="utf-8", errors="replace").splitlines():
             if not ln.strip():
                 continue
             try:
@@ -3096,8 +3272,8 @@ def _parse_atif_trace(traj_path: pathlib.Path, task_id: str, meta: dict | None =
 
 def _find_sregym_trajectory(problem_id: str, run: str = "", model: str = "") -> tuple[pathlib.Path, dict] | None:
     roots = _sregym_result_roots(_detect_sregym_proc())
-    if SREGYM_RESULTS_PATH.exists():
-        for ln in reversed(SREGYM_RESULTS_PATH.read_text(encoding="utf-8", errors="replace").splitlines()):
+    for sregym_res in reversed(_sregym_results_paths()):
+        for ln in reversed(sregym_res.read_text(encoding="utf-8", errors="replace").splitlines()):
             if not ln.strip():
                 continue
             try:
@@ -3198,7 +3374,8 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "", suite: str 
                 msgs.append({"role": "tool", "name": m.get("toolName"), "tool_call_id": m.get("toolCallId"), "content": txt[:6000]})
         return {"source": "raw_workdir", "meta": meta, "record": {"id": task_id, "lang": meta.get("lang") or "python", "messages": msgs}}
 
-    for res_path in (SWE26_RESULTS_PATH, VAL_RESULTS_PATH, TRAIN_RESULTS_PATH):
+    swe26_paths = set(_swe26_results_paths())
+    for res_path in (*reversed(_swe26_results_paths()), VAL_RESULTS_PATH, TRAIN_RESULTS_PATH):
         if not res_path.exists():
             continue
         for ln in reversed(res_path.read_text(encoding="utf-8", errors="replace").splitlines()):
@@ -3216,12 +3393,17 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "", suite: str 
                     cand = pathlib.Path(r["workdir"]) / "stdout.jsonl"
                     if cand.exists():
                         j = cand
-                elif res_path == SWE26_RESULTS_PATH and r.get("model") and r.get("run"):
+                elif res_path in swe26_paths and r.get("model") and r.get("run"):
                     cand = SWE26_STATE_ROOT / f"{r['model']}_{r['run']}" / r["task"] / "stdout.jsonl"
                     if cand.exists():
                         j = cand
                 if j is not None:
                     return _parse_stdout_trace(j, r)
+    if run:
+        run_dir = _resolve_swe26_run_dir(model, run, None)
+        cand = SWE26_STATE_ROOT / run_dir / base_id / "stdout.jsonl"
+        if cand.exists():
+            return _parse_stdout_trace(cand, {"model": model, "run": run, "task": base_id, "lang": "python"})
     hit = _find_sregym_trajectory(task_id, run=run, model=model)
     if hit:
         return _parse_atif_trace(hit[0], task_id, hit[1])
@@ -3861,6 +4043,26 @@ echo "=== G4 FOUNDRY JOB COMPLETE ==="
     return _start_managed("g4_train", [str(runner)], log_path, on_line=_on_line, on_exit=_on_exit)
 
 
+_MICRO_LESSON = re.compile(r"\bMICRO\s.*?\bstep=\s*(\d+)/\d+\s+lesson=(\S+)")
+
+
+def _lesson_steps(path: pathlib.Path | None, lesson_id: str) -> list[int]:
+    """Steps whose microbatches included a lesson, read from the whole training log."""
+    base = re.sub(r"#w\d+$", "", lesson_id).split("__", 1)[0]
+    steps: set[int] = set()
+    if not path or not base:
+        return []
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                m = _MICRO_LESSON.search(ln)
+                if m and re.sub(r"#w\d+$", "", m.group(2)).split("__", 1)[0] == base:
+                    steps.add(int(m.group(1)))
+    except OSError:
+        return []
+    return sorted(steps)
+
+
 def _resolve_log_source(source: str) -> pathlib.Path | None:
     if source == "harvest":
         # Check UI harvest log first, then optional external task log glob
@@ -4198,6 +4400,12 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             p = _resolve_log_source(src)
             events = _format_raw_tail(p, src, max_lines=90) if p else []
             self._json(200, {"source": src, "path": str(p) if p else None, "events": events})
+            return
+
+        if path == "/api/lesson/steps":
+            src = qs.get("source", ["g4_train"])[0]
+            lesson = qs.get("id", [""])[0]
+            self._json(200, {"id": lesson, "source": src, "steps": _lesson_steps(_resolve_log_source(src), lesson)})
             return
 
         if path.startswith("/api/trace/"):

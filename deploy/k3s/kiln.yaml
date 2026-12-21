@@ -1,0 +1,97 @@
+# KILN on k3s. There is no Service or Ingress on purpose: KILN has no user
+# login and can start billable GPUs, so the only way in is
+#   kubectl -n kiln port-forward deploy/kiln 3030:3030
+# Keep the local port at 3030. The server only answers requests addressed to
+# 127.0.0.1:3030 or localhost:3030.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kiln
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kiln-data
+  namespace: kiln
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kiln
+  namespace: kiln
+  labels:
+    app: kiln
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: kiln
+  template:
+    metadata:
+      labels:
+        app: kiln
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: kiln
+          image: kiln:0.4.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3030
+          env:
+            # Optional. Create it with:
+            #   kubectl -n kiln create secret generic kiln-runpod --from-literal=RUNPOD_API_KEY=...
+            - name: RUNPOD_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: kiln-runpod
+                  key: RUNPOD_API_KEY
+                  optional: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # The server is loopback-only, so probes run inside the container.
+          startupProbe:
+            exec:
+              command: ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3030/', timeout=5)"]
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            exec:
+              command: ["python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3030/', timeout=5)"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: kiln-data
+        - name: tmp
+          emptyDir: {}

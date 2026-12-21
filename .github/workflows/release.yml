@@ -31,8 +31,8 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           PKG="kiln-${TAG}"
           mkdir -p "dist/${PKG}"
-          cp server.py request_gpu.py runpod_gpu.py demo.py index.html README.md DESIGN.md AGENTS.md LICENSE CHANGELOG.md VERSION "dist/${PKG}/"
-          cp -r docs skills scripts bench "dist/${PKG}/"
+          cp server.py request_gpu.py runpod_gpu.py demo.py index.html README.md DESIGN.md AGENTS.md LICENSE CHANGELOG.md VERSION Dockerfile .dockerignore "dist/${PKG}/"
+          cp -r docs skills scripts bench deploy "dist/${PKG}/"
           find "dist/${PKG}" -name __pycache__ -type d -exec rm -rf {} +
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
           (cd dist && zip -rq "${PKG}.zip" "${PKG}")

@@ -305,6 +305,7 @@ tr:last-child td{border:0}
 tbody tr:hover,tbody tr:hover td:first-child{background:var(--lift)}
 .log{max-height:320px;overflow:auto;font-size:12px}
 .event{display:grid;grid-template-columns:112px minmax(0,1fr);gap:8px;padding:10px 16px;border-bottom:1px solid var(--hair);color:var(--muted);align-items:baseline}
+.event span{min-width:0;overflow-wrap:anywhere}
 .log button{font-size:inherit}
 .log button.link,.vm-latest button.link{color:var(--text);text-decoration-color:var(--control)}
 .log button.link:hover,.log button.link:focus-visible,.vm-latest button.link:hover,.vm-latest button.link:focus-visible{color:var(--text);text-decoration-color:var(--text)}
@@ -480,7 +481,7 @@ meter::-moz-meter-bar{background:var(--muted)}
   .rail button span{font-size:10px}
   .metrics .eyebrow{font-size:9px}
 }
-.rail .active small::before{content:'▶ ';font-size:10px}
+.rail .active small::before{content:'Active';font-size:10px}
 @container(max-width:820px){
   .pair{grid-template-columns:minmax(220px,1.7fr) 64px repeat(6,minmax(0,1fr));padding:16px;column-gap:4px}
   .pair .eyebrow{font-size:10px;letter-spacing:0}
@@ -593,14 +594,14 @@ label.device .num:last-child{grid-column:-2}
   .wrap{width:100%;max-width:none}
   .top{border-color:var(--control);background:var(--bg)}
   .top .wrap{padding:0 12px 0 0;flex-wrap:nowrap;gap:12px}
-  .brand-wrap{flex:1;flex-wrap:nowrap;gap:0}
+  .brand-wrap{flex:1;min-width:0;flex-wrap:nowrap;gap:0}
   .brand-wrap #version{display:none}
   .mark{width:22px;height:22px;margin:0 10px 0 14px;flex:none}
   .brand{font-size:15px;letter-spacing:.28em;width:calc(var(--nav) - 46px);flex:none}
-  .brand-wrap>div{min-height:var(--header);border-color:var(--control);margin:0;display:flex;align-items:center;gap:12px}
+  .brand-wrap>div{min-height:var(--header);min-width:0;flex:1;overflow:hidden;border-color:var(--control);margin:0;display:flex;align-items:center;gap:12px}
   #mode{display:none}
-  #view-name{font-size:13px;font-weight:bold;letter-spacing:.14em;text-transform:uppercase}
-  #job-state{color:var(--muted);font-size:11px;border-left:1px solid var(--border);padding-left:12px}
+  #view-name{font-size:13px;font-weight:bold;letter-spacing:.14em;text-transform:uppercase;white-space:nowrap;flex:none}
+  #job-state{color:var(--muted);font-size:11px;border-left:1px solid var(--border);padding-left:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
   .resource{gap:12px;margin:0}
   .resource>div{font-size:11px}
   .resource strong{font-size:12px}
@@ -702,6 +703,93 @@ label.device .num:last-child{grid-column:-2}
   .top,td:first-child,th{position:static}
   tr,.monitor,.pair{break-inside:avoid}
 }
+
+/* One decision per workspace; provider billing states live in the header. */
+.resource>div{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:baseline;gap:2px 16px}
+#resource-state,#resource-cost{display:inline;margin:0;max-width:none;font-size:12px;font-weight:400;color:var(--muted)}
+#resource-state.billing,#resource-cost.billing{color:var(--text);font-weight:700}
+.decision{border:1px solid var(--border);background:var(--surface);padding:16px 20px;margin-bottom:12px}
+.decision.warn-state{border-color:var(--warn)}
+.decision>.split{align-items:flex-start;gap:12px 24px}
+.decision>.split>div{flex:1 1 320px;display:grid;gap:4px;justify-items:start}
+.decision-head{font-size:18px;line-height:26px;font-weight:700;color:var(--text);max-width:60ch}
+.decision-sub{font-size:14px;line-height:22px;max-width:75ch}
+.decision-head:empty,.decision-sub:empty,#decision-tone:empty{display:none}
+#calc-toggle{font-size:13px;min-height:0;padding:4px 0}
+.calc{margin:12px 0 0;border-top:1px solid var(--hair);font-size:13px}
+.calc div{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-bottom:1px solid var(--hair)}
+.calc div:last-child{border-bottom:0}
+.calc dt{color:var(--muted)}
+.calc dd{margin:0;text-align:right;color:var(--text)}
+.step-line{max-width:none;margin-top:12px;font-size:13px;color:var(--text);gap:4px 24px}
+.step-line+.progress{margin-top:8px}
+.lesson-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:1px solid var(--border);padding:8px 12px;margin-bottom:12px;font-size:12px}
+.lesson-bar select{width:auto;max-width:min(100%,52ch);margin:0}
+.lesson-stages{display:flex;flex-wrap:wrap;gap:4px 6px;flex:1 1 300px}
+.lesson-stages button{border-color:transparent;background:none;padding:4px 8px;color:var(--muted)}
+.lesson-stages button[aria-current]{color:var(--text);font-weight:700;box-shadow:inset 0 -2px var(--ember)}
+.lesson-stages button:disabled{color:var(--quiet)}
+tbody tr.followed td,tbody tr.followed td:first-child{background:var(--card)}
+tbody tr.followed td:first-child{box-shadow:inset 3px 0 var(--text)}
+.metrics{grid-template-columns:repeat(4,1fr)}
+@container(max-width:660px){
+  .metrics{grid-template-columns:repeat(2,1fr)}
+  .metrics>div:nth-child(3){border-right:1px solid var(--border)}
+  .metrics>div:nth-child(2n){border-right:0}
+  .metrics>div:last-child{grid-column:auto}
+  .decision{padding:12px}
+  .decision-head{font-size:16px;line-height:24px}
+}
+@media screen and (min-width:1050px){
+  .hero h1{font-size:24px;line-height:30px;letter-spacing:-.02em;text-transform:none}
+  .hero p{font-size:13px}
+  .decision{padding:14px 16px}
+  #session-options .primary,#rp-session-options .primary{order:0}
+}
+
+.tabs{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--border)}
+.tabs button{border:0;border-bottom:3px solid transparent;background:none;color:var(--muted);padding:10px 16px}
+.tabs button[aria-pressed=true]{color:var(--text);font-weight:700;border-bottom-color:var(--ember)}
+#pane-metrics .readout{border-top:0;padding-top:0}
+#pane-lesson #lesson-title{height:auto}
+.selected{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;border-top:1px solid var(--hair);padding-top:12px;font-size:13px}
+.selected strong{font-size:16px}
+#chart-range{padding:3px 8px;font-size:11px}
+
+.rail .active small::before{display:block}
+.pack-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+#overlap-head{font-size:18px}
+.mask{display:grid;grid-template-columns:9ch 1fr;gap:8px;padding:6px 8px;border-top:1px solid var(--hair);font-size:13px;color:var(--muted)}
+.mask.on{background:var(--card);color:var(--text)}
+details.why{border:0;background:none;margin-top:2px}
+details.why>summary{padding:4px 0;border:0;font-size:12px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--muted)}
+details.why[open]>summary{border:0}
+.lr-plain{display:block;margin-top:6px;font-size:12px}
+#pair-table td:first-child{font-weight:600}
+@container(min-width:661px){
+  .pair{grid-template-columns:minmax(0,1fr) 80px}
+}
+@container(min-width:960px){
+  .workers{grid-template-columns:1fr;gap:0;border:1px solid var(--border)}
+  .worker{display:grid;grid-template-columns:minmax(14ch,1fr) minmax(0,2.2fr) minmax(0,1.3fr) minmax(0,1.3fr) minmax(0,1.6fr);align-items:baseline;gap:4px 16px;border:0;border-bottom:1px solid var(--hair);padding:10px 12px}
+  .worker:last-child{border-bottom:0}
+  .worker .activity{margin:0;padding:0;border:0}
+  body[data-demo] .worker .task-name{max-height:3em}
+}
+@media screen and (min-width:1050px){
+  .rail span,#compute-nav span{white-space:nowrap}
+  .rail small{line-height:1.3}
+}
+
+#attempts td:nth-child(n+2),#pair-table td:nth-child(n+2),#board td:nth-child(3) small{white-space:nowrap}
+.pair .cell,.pair .case-label{display:none}
+.tabs{flex-wrap:nowrap;overflow-x:auto}
+.tabs button{flex:none}
+@container(max-width:660px){
+  .lesson-stages{flex-wrap:nowrap;overflow-x:auto;flex-basis:100%;order:3}
+  .lesson-stages button{flex:none}
+  .lesson-bar select{flex:1 1 12ch;max-width:none}
+}
 </style>
 </head>
 <body>
@@ -709,7 +797,7 @@ label.device .num:last-child{grid-column:-2}
 <header class="top"><div class="wrap split">
   <div class="row brand-wrap">
     <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 4h7v24H2zM12 15 21 4h9L19 16l11 12h-9L12 17zM12 21l6 7h-6z"/></svg>
-    <span class="brand">KILN</span><small id="version">v0.3.1</small>
+    <span class="brand">KILN</span><small id="version">v0.4.0</small>
     <div><span class="desktop" id="view-name">KILN</span><span class="eyebrow" id="mode">Local console</span><strong id="job-state" role="status"></strong></div>
   </div>
   <div class="row tools"><select hidden id="replays" aria-label="Choose a replay"><option value="runpod">RunPod · Live</option><option value="qwen4">Qwen4 · 95</option><option value="inkling">Inkling · 81</option><option value="waterfall">Colab request</option><option value="workers">Workers</option><option value="done">Completed</option></select>
@@ -725,13 +813,13 @@ label.device .num:last-child{grid-column:-2}
 </div></header>
 <main class="wrap">
   <aside class="console-nav" aria-label="Workspaces">
-    <span class="command">Command</span>
+    <span class="command">Workspace</span>
     <button class="desktop" id="compute-nav"><b>00</b><span>GPU compute</span></button>
-    <span class="command">Training pipeline</span>
+    <span class="command">Training</span>
     <nav class="rail" id="steps" aria-label="Training pipeline"></nav>
     <div class="desktop local-rig"><span class="eyebrow">Local rig</span><div id="rig-readings"></div></div>
   </aside>
-  <div id="telemetry" class="desktop telemetry">
+  <div id="telemetry" class="telemetry" hidden>
     <div><span class="eyebrow">RunPod</span><strong id="signal-runpod">Checking</strong></div>
     <div><span class="eyebrow">Colab</span><strong id="signal-colab">Checking</strong></div>
     <div><span class="eyebrow">Active GPU</span><strong id="signal-vm">—</strong></div>
@@ -756,8 +844,28 @@ label.device .num:last-child{grid-column:-2}
         <button hidden id="share"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v13H8zM4 16H3V3h12v1"/></svg>Copy results</button>
       </div>
     </div>
-    <div class="progress" hidden id="progress" role="progressbar" aria-label="Training steps"><div></div></div>
+    <p class="step-line split" id="step-line" hidden><span id="step-now"></span><span class="muted" id="step-done"></span></p>
+    <div class="progress" hidden id="progress" role="progressbar" aria-label="Completed training updates"><div></div></div>
   </header>
+  <section class="decision" id="decision" hidden aria-label="Status and next decision">
+    <div class="split">
+      <div>
+        <span class="eyebrow" id="decision-tone" role="status"></span>
+        <p class="decision-head" id="decision-head"></p>
+        <p class="decision-sub" id="decision-sub"></p>
+        <button type="button" class="link" id="calc-toggle" aria-expanded="false" aria-controls="calc" hidden>Show calculation</button>
+      </div>
+      <button type="button" class="primary" id="decision-action" hidden></button>
+    </div>
+    <dl class="calc" id="calc" hidden></dl>
+  </section>
+  <div class="lesson-bar" id="lesson-bar" hidden>
+    <label for="follow-select" class="eyebrow" id="follow-label">Track packed lesson</label>
+    <select id="follow-select"></select>
+    <div class="lesson-stages" id="lesson-stages" role="group" aria-label="Where this packed lesson appears across training stages"></div>
+    <button type="button" id="follow-open" hidden>Open trace</button>
+    <button type="button" id="follow-clear" hidden>Clear</button>
+  </div>
   <section id="compute" class="stack" hidden>
     <div id="runpod-pane" class="stack" hidden>
       <form id="runpod-form">
@@ -790,7 +898,7 @@ label.device .num:last-child{grid-column:-2}
       </form>
       <div class="compute-live stack">
         <div class="panel" id="rp-activity" hidden>
-          <div class="split pad"><h2 id="rp-activity-title">Pod workload</h2><div class="row tight"><span id="rp-activity-age" class="muted"></span><button type="button" id="rp-open-train" class="primary" hidden>Open 04 Train →</button></div></div>
+          <div class="split pad"><h2 id="rp-activity-title">Pod workload</h2><div class="row tight"><span id="rp-activity-age" class="muted"></span><button type="button" id="rp-open-train" hidden>Open 04 Train →</button></div></div>
           <div class="req-progress" id="rp-progress" hidden role="progressbar" aria-label="RunPod progress" aria-valuemin="0"><div></div></div>
           <div class="req-metrics" id="rp-summary" hidden>
             <div><span class="eyebrow" id="rp-l1">Phase</span><strong id="rp-v1">—</strong></div>
@@ -874,7 +982,7 @@ label.device .num:last-child{grid-column:-2}
     </form>
     <div class="compute-live stack">
       <div class="panel" id="request-activity" hidden>
-        <div class="split pad"><h2 id="request-title">Colab VM activity</h2><div class="row tight"><span id="request-age" class="muted"></span><button type="button" id="compute-open-train" class="primary" hidden>Open 04 Train →</button></div></div>
+        <div class="split pad"><h2 id="request-title">Colab VM activity</h2><div class="row tight"><span id="request-age" class="muted"></span><button type="button" id="compute-open-train" hidden>Open 04 Train →</button></div></div>
         <div class="req-progress" id="request-progress" hidden role="progressbar" aria-label="Colab VM progress" aria-valuemin="0"><div></div></div>
         <div class="req-metrics" id="request-summary" hidden>
           <div><span class="eyebrow" id="req-l1">Current tier</span><strong id="req-tier">—</strong></div>
@@ -941,15 +1049,26 @@ label.device .num:last-child{grid-column:-2}
     </div>
   </section>
   <section class="stack" id="collect" hidden>
+    <div class="metrics" id="collect-metrics"></div>
     <div class="split"><h2 id="worker-title">Teacher workers</h2><button id="replay-workers" hidden>Replay workers</button></div><div id="workers" class="workers"></div>
-    <div class="panel"><div class="split pad"><h2>Recorded attempts</h2><span id="spend"></span></div><div class="scroll"><table><thead><tr><th>Lesson</th><th>Teacher label</th><th>Result</th><th class="num">Turns</th><th class="num">Cost</th><th>Trace</th></tr></thead><tbody id="attempts"></tbody></table></div></div>
+    <div class="panel"><div class="split pad"><h2>Recorded attempts</h2><span id="spend"></span></div><div class="scroll"><table><thead><tr><th>Lesson</th><th>Teacher label</th><th>Result</th><th>Failed check</th><th class="num">Turns</th><th class="num">Cost</th><th>Trace</th></tr></thead><tbody id="attempts"></tbody></table></div></div>
     <details><summary>Verification rate by language and API health</summary><div class="pad stack"><div class="distribution" id="rates"></div><p id="proxy"></p></div></details>
     <details id="collect-settings"><summary>New collection batch</summary><form class="pad stack" id="collect-form"><div class="fields"></div><div><button>Start batch</button></div></form></details>
   </section>
   <section class="stack" id="pack" hidden>
     <div class="split"><h2>Training dataset</h2><button id="export">Pack dataset</button></div><p id="dataset"></p>
-    <details><summary>Lesson lengths in tokens</summary><div class="pad distribution" id="lengths"></div></details>
-    <div class="panel"><div class="pad stack"><h3>Inspect a lesson</h3><p>The student learns the teacher’s responses and tool calls. Bug descriptions and tool output are context only.</p></div>
+    <div class="pack-facts">
+      <div class="panel pad stack tight"><span class="eyebrow">Exam overlap check</span><strong id="overlap-head"></strong><p id="overlap-note"></p></div>
+      <div class="panel pad stack tight"><span class="eyebrow">Which tokens count</span>
+        <div class="mask"><span>Context</span><span>Bug description</span></div>
+        <div class="mask on"><strong>Trained</strong><span>Teacher responses</span></div>
+        <div class="mask on"><strong>Trained</strong><span>Tool calls</span></div>
+        <div class="mask"><span>Context</span><span>Tool output</span></div>
+        <p class="small">Trained spans count toward loss. Context is read, not scored.</p>
+      </div>
+    </div>
+    <details open><summary>Lesson lengths in tokens</summary><div class="pad distribution" id="lengths"></div></details>
+    <div class="panel"><div class="pad stack"><h3>Inspect a lesson</h3></div>
     <div class="scroll"><table><thead><tr><th>Lesson</th><th>Language</th><th class="num">Turns</th><th class="num">Tokens</th><th class="num">Reasoning tokens</th></tr></thead><tbody id="lessons"></tbody></table></div></div>
   </section>
   <section id="train" class="stack" hidden>
@@ -973,16 +1092,24 @@ label.device .num:last-child{grid-column:-2}
     </div>
     <div id="training" class="stack">
       <div id="metrics" class="metrics"></div>
-      <div class="monitor">
-        <div class="panel pad stack"><div class="split"><h2>Training loss</h2><span class="small" id="loss-caption"></span></div>
-          <div class="chart"><svg id="loss-svg" tabindex="0" role="img" aria-label="Training loss by step. Use left and right arrow keys to inspect points."></svg><output hidden id="hint"></output></div>
-          <div class="split small"><span id="loss-window"></span><span id="speed-window"></span></div>
-        </div>
-        <aside class="stack panel pad"><div class="stack tight"><span id="lesson-label" class="eyebrow">Latest lesson</span><button class="link lesson" id="current"></button><p id="lesson-title"></p></div>
-          <div class="stack tight readout"><div class="split"><span class="muted">GPU utilization</span><strong id="util"></strong></div><div class="split"><span class="muted">Temperature</span><strong id="temp"></strong></div><div class="split"><span class="muted">Peak VRAM</span><strong id="memory"></strong></div></div>
-        </aside>
+      <div class="tabs" id="train-tabs" role="group" aria-label="Training evidence">
+        <button type="button" data-tab="loss" aria-pressed="true">Loss</button>
+        <button type="button" data-tab="lesson" aria-pressed="false">Current lesson</button>
+        <button type="button" data-tab="metrics" aria-pressed="false">Metrics</button>
+        <button type="button" data-tab="log" aria-pressed="false">Event log</button>
       </div>
-      <details><summary>How to read epoch, loss and gradient</summary><div class="pad stack"><p><strong>Epoch &amp; Step:</strong> An epoch is one full pass through all packed lessons. Each <code>MICRO</code> row is one training chunk; after <code>gradient accumulation</code> chunks, the trainer makes one <code>STEP</code> update to the LoRA adapter.</p><p><strong>Loss:</strong> Prediction error on the training lessons — lower means the student is matching the teacher’s fixes more closely. Watch the downward trend across steps rather than a single low point. Only the held-out exam in Step 5 proves generalization on unseen bugs.</p><p><strong>Gradient norm &amp; Learning rate:</strong> Gradient norm measures how strongly the current batch wants to move weights; sustained spikes can mean the learning rate is too high. Learning rate warms up at the start and tapers down toward the end of the run.</p><p id="detail-metrics"></p></div></details>
+      <div class="stack" id="pane-loss">
+        <div class="panel pad stack"><div class="split"><h2>Training loss</h2><span class="small" id="loss-caption"></span></div>
+          <div class="chart"><svg id="loss-svg" tabindex="0" role="img" aria-label="Training loss by completed update. Use left and right arrow keys to inspect points."></svg><output hidden id="hint"></output></div>
+          <div class="split small"><span id="loss-window"></span><span class="row tight"><span id="speed-window"></span><button type="button" id="chart-range" aria-pressed="false" hidden>Full run</button></span></div>
+          <div class="selected" id="loss-selected" hidden><span class="eyebrow">Selected update</span><strong id="sel-head"></strong><span class="muted" id="sel-note"></span></div>
+        </div>
+        <details><summary>How to read epoch, loss and gradient</summary><div class="pad stack"><p><strong>Epoch &amp; Step:</strong> An epoch is one full pass through all packed lessons. Each <code>MICRO</code> row is one training chunk; after <code>gradient accumulation</code> chunks, the trainer makes one <code>STEP</code> update to the LoRA adapter.</p><p><strong>Loss:</strong> Prediction error on the training lessons — lower means the student is matching the teacher’s fixes more closely. Watch the downward trend across steps rather than a single low point. Only the held-out exam in Step 5 proves generalization on unseen bugs.</p><p><strong>Gradient norm &amp; Learning rate:</strong> Gradient norm measures how strongly the current batch wants to move weights; sustained spikes can mean the learning rate is too high. Learning rate warms up at the start and tapers down toward the end of the run.</p></div></details>
+      </div>
+      <div class="panel pad stack tight" id="pane-lesson" hidden><span id="lesson-label" class="eyebrow">Latest lesson</span><button class="link lesson" id="current"></button><p id="lesson-title"></p></div>
+      <div class="panel pad" id="pane-metrics" hidden>
+        <div class="stack tight readout"><div class="split"><span class="muted">Speed</span><strong id="m-speed"></strong></div><div class="split"><span class="muted">Epoch</span><strong id="m-epoch"></strong></div><div class="split"><span class="muted">GPU utilization</span><strong id="util"></strong></div><div class="split"><span class="muted">Temperature</span><strong id="temp"></strong></div><div class="split"><span class="muted">Peak VRAM</span><strong id="memory"></strong></div><p id="detail-metrics"></p></div>
+      </div>
     </div>
     <div class="panel" id="activity"><div class="split pad"><h2 id="activity-title">Live training log</h2><span class="small" id="activity-note">Newest first</span></div><div id="run-log" tabindex="0" class="log" aria-label="Training events, newest first"></div></div>
     <div class="panel" id="lesson-strip" hidden>
@@ -1038,7 +1165,7 @@ label.device .num:last-child{grid-column:-2}
           <div class="split"><strong id="val-cur-bug"></strong><span class="eyebrow good" id="val-cur-phase"></span></div>
           <p class="small" id="val-cur-title"></p>
           <div class="small" id="val-cur-stats"></div>
-          <p class="val-think" id="val-cur-think"></p>
+          <p class="small muted" id="val-cur-think" hidden></p>
         </div>
         <div class="val-log-wrap">
           <div class="split req-log-head"><span class="eyebrow">Live worker activity</span><span class="small">Newest first</span></div>
@@ -1062,9 +1189,12 @@ label.device .num:last-child{grid-column:-2}
           <strong class="score" id="baseline-score"></strong>
         </div>
         <div class="split finding" role="status">
-          <div><strong id="verdict"></strong><p id="pair-note" class="baseline-note"></p></div>
+          <div><strong id="verdict"></strong><p id="pair-note" class="baseline-note"></p><p id="pair-check" class="baseline-note"></p></div>
           <div class="row" id="changes"></div>
         </div>
+      </div>
+      <div class="scroll panel" id="pair-table" hidden>
+        <table aria-label="Per-task comparison, lost tasks first"><thead><tr><th>Task</th><th>Change</th><th>Candidate</th><th>Baseline</th><th id="pair-check-th" hidden>Check</th></tr></thead><tbody id="pair-rows"></tbody></table>
       </div>
       <div class="split results-heading">
         <h2>Recorded runs <small id="run-count"></small></h2>
@@ -1077,7 +1207,7 @@ label.device .num:last-child{grid-column:-2}
         <table aria-label="Recorded exam runs"><thead><tr><th>Model / Run</th><th class="num">Solved</th><th>Tier</th><th class="num">Output tokens</th><th class="num">API cost</th></tr></thead><tbody id="board"></tbody></table>
         <div id="no-runs" class="empty" hidden>No matching runs. <button class="link" id="clear-runs">Clear filters</button></div>
       </div>
-      <p class="small">Copy results includes the filtered model names and scores, not run IDs. An unreported cost may appear as $0 in older records.</p>
+      <p class="small">Copy results includes the filtered model names and scores, not run IDs. Local runs have no API cost. Other runs without a recorded cost say Not reported.</p>
       <details><summary>Local adapters and model architecture</summary><div class="pad stack"><p>Apply the adapter with your local patch tool, then run the external swe26 evaluation. KILN reads the resulting score file.</p><div id="adapters"></div><p>Qwen4 targets 250 projections across 40 layers. GDN means Gated DeltaNet; ATTN means full attention. The word table stays frozen. Inkling targets 96 attention modules on the GPU.</p><div class="map" id="layers"></div></div></details>
     </div>
     <div id="sregym-view" class="stack" hidden>
@@ -1158,7 +1288,7 @@ label.device .num:last-child{grid-column:-2}
   </section>
   </div>
 </main>
-<footer class="console-foot"><strong class="accent" id="build-label"></strong><span id="connection"></span><span id="footer-summary"></span><span class="foot-right"><span>Capacity confirmed on request</span><a class="foot-btn" href="https://github.com/mattmartinez/kiln" target="_blank" rel="noopener noreferrer">GitHub ↗</a></span></footer>
+<footer class="console-foot"><strong class="accent" id="build-label"></strong><span id="connection"></span><span id="footer-summary"></span><span class="foot-right"><a class="foot-btn" href="https://github.com/mattmartinez/kiln" target="_blank" rel="noopener noreferrer">GitHub ↗</a></span></footer>
 <dialog id="sku-catalog" aria-labelledby="sku-title" aria-describedby="sku-note">
   <div class="split pad"><h2 id="sku-title">Model SKUs</h2><button data-close>Close</button></div>
   <div class="pad stack tight">
@@ -1211,7 +1341,7 @@ const models = {
 const modelKey = base => base?.includes('Inkling') ? 'inkling' : 'qwen4';
 const num = n => n == null ? '—' : n.toLocaleString('en-US');
 const money = n => n == null ? '—' : '$'+n.toFixed(2);
-const duration = n => n == null ? '—' : `${Math.floor(n/60)}m ${Math.round(n%60)}s`;
+const duration = n => { if (n == null) return '—'; const s = Math.max(0, Math.round(n)); return `${Math.floor(s/60)}m ${s%60}s`; };
 const esc = s => String(s ?? '').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const cleanId = id => id?.replace(/#w\d+$/,'');
 const baseTaskId = id => cleanId(id)?.replace(/__.*$/,'');
@@ -1221,12 +1351,14 @@ function show(id, yes) { $(id).hidden = !yes; }
 let toastTimer;
 function toast(message) { text('toast',message); clearTimeout(toastTimer); toastTimer=setTimeout(()=>text('toast',''),4500); }
 let state, step, pending, awaitingGPU=false;
+let followId='', followPicked=false, followSteps={key:'',steps:null};
 const params = () => new URLSearchParams(location.hash.slice(1));
 function updateLink() {
   const hash = new URLSearchParams({step});
   if (step==='compute' && computeProvider) hash.set('provider',computeProvider);
   if (step==='exam' && examSuiteChoice) hash.set('suite',examSuiteChoice);
   if (demo && (step==='train' || step==='compute')) hash.set('model',demo.kind);
+  if (followPicked && followId) hash.set('follow',followId);
   if ($('trace').open) {
     const {lesson,run,model,suite}=$('trace').dataset;
     hash.set('trace',lesson);
@@ -1269,6 +1401,7 @@ function route() {
   if (prov==='runpod' || prov==='colab') { computeProvider=prov; providerPicked=true; }
   const su=p.get('suite');
   if (su==='swe26' || su==='val' || su==='sregym') examSuiteChoice=su;
+  if (p.get('follow')) { followId=cleanId(p.get('follow')); followPicked=true; }
   if (demo) {
     const kind=p.get('model');
     if (['runpod','inkling','qwen4','done','waterfall'].includes(kind) && kind!==demo.kind) demo.start(kind, kind==='runpod'?48:0);
@@ -1283,10 +1416,11 @@ function route() {
   else if ($('trace').open) $('trace').close();
 }
 $('compute-nav').onclick=()=>{if(state)selectStep('compute');};
-$('steps').innerHTML=stages.map((id,i)=>`<button data-stage="${id}"><b>0${i+1}</b><span>${stageNames[i]}</span><small id="count-${id}"></small></button>`).join('');
+$('steps').innerHTML=stages.map((id,i)=>`${id==='exam'?'<span class="command">Benchmarks</span>':''}<button data-stage="${id}"><b>0${i+1}</b><span>${stageNames[i]}</span><small id="count-${id}"></small></button>`).join('');
+const stepButtons=()=>$('steps').querySelectorAll('button');
 $('steps').onclick=e=>{const b=e.target.closest('button'); if (state && b) selectStep(b.dataset.stage);};
 $('steps').onkeydown=e=>{
-  const buttons=$('steps').children;
+  const buttons=stepButtons();
   const current=Array.from(buttons).indexOf(e.target);
   const destination={ArrowRight:current+1,ArrowDown:current+1,ArrowUp:current-1,ArrowLeft:current-1,Home:0,End:buttons.length-1}[e.key];
   if (destination==null || !state) return;
@@ -1375,7 +1509,12 @@ function describeFields(hints) {
     note.textContent=hint;
     $(id).setAttribute('aria-describedby',note.id);
     label.before(field);
-    field.append(label,note);
+    // Training parameters keep their explanation one click away; the shutdown choice stays visible because it is about money.
+    if(id.startsWith('t-') && id!=='t-autostop'){
+      const why=document.createElement('details'), ask=document.createElement('summary');
+      why.className='why';ask.textContent='Explain';
+      why.append(ask,note);field.append(label,why);
+    } else field.append(label,note);
   }
 }
 fields('harvest',[['h-per','Verified bugs per repo',20,'number',10000],['h-lines','Minimum source lines',10,'number',500],['h-wrk','Parallel workers',4,'number',128],['h-since','Merged since','2026-10-15','date']]);
@@ -1400,7 +1539,7 @@ describeFields({
   't-autostop':'Off by default so you can chain another student (for example Qwen4 then Inkling) on the same GPU while the idle shutdown limit guards against forgotten VMs or pods. Check to download the finished adapter and immediately stop/terminate the GPU when this run completes. Stopping early or a failed run does not auto-stop.'
 });
 const lrPlain=document.createElement('strong');
-$('t-lr-hint').prepend(lrPlain,' ');
+lrPlain.className='lr-plain';$('t-lr-hint').parentElement.before(lrPlain);
 function formatRate(raw) {
   const s=String(raw||'').trim(), rate=Number(s);
   if(!(rate>0 && rate<=1 && /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)))return '';
@@ -1412,7 +1551,7 @@ function formatRate(raw) {
 function syncLearningRate() {
   const formatted=formatRate($('t-lr').value);
   $('t-lr').setCustomValidity(formatted?'':'Enter a learning rate above 0 and at most 1, for example 5e-5 or 0.00005.');
-  lrPlain.className=formatted?'':'warn';
+  lrPlain.className=formatted?'lr-plain':'lr-plain warn';
   lrPlain.textContent=formatted?`${formatted}.`:'Enter a number above 0 and at most 1 (for example 5e-5 or 0.00005).';
 }
 function setModel(key) {
@@ -1747,7 +1886,7 @@ function changed(key,rows) {
   snapshots.set(key,signature);return true;
 }
 function table(id,rows,format,empty) {
-  $(id).innerHTML=rows.map(row=>`<tr>${format(row)}</tr>`).join('')||`<tr><td colspan="6">${esc(empty)}</td></tr>`;
+  $(id).innerHTML=rows.map(row=>`<tr>${format(row)}</tr>`).join('')||`<tr><td colspan="8">${esc(empty)}</td></tr>`;
 }
 const poolFilters={lang:'',repo:''};
 function filterBugs() {
@@ -1815,6 +1954,10 @@ function recordingTitle(c) {
   const names=models.size<=2?[...models].sort().join(' + '):`${models.size} teacher models`;
   return `${demo?'Replay':'Recording'} · ${names} · ${count}${unknown?` · ${unknown} unconfirmed`:''}`;
 }
+// Name the check a skipped attempt failed. Older records without saved flags say so.
+const failedCheck=r=>r.passed?'—':r.timed_out?'Timed out':typeof r.fail_to_pass!=='boolean' || typeof r.pass_to_pass!=='boolean'?'Reason unavailable':
+  !r.fail_to_pass && r.pass_to_pass?'Regression test still fails':r.fail_to_pass && !r.pass_to_pass?'Broke an existing test':
+  !r.fail_to_pass && !r.pass_to_pass?'Regression and existing tests fail':'Reason unavailable';
 function renderCollect() {
   const c=state.collect, workers=c.active_workers;
   const waiting=c.active || state.managed.collect?.running;
@@ -1841,7 +1984,14 @@ function renderCollect() {
     b.querySelector('small').textContent=demo?'':w.age_s<5?'Just updated':`${w.age_s<60?w.age_s+'s':duration(w.age_s)} ago`;
     b.querySelector('.stats').textContent=`${w.turns} turns · ${w.tools} tools`+(demo?'':` · ${num(w.out_tokens)} tokens · ${duration(w.elapsed_s)} · ${money(w.cost_usd)}`);
   }
-  text('spend',`All batches · ${c.passed_runs} verified / ${c.total_runs} attempts · ${money(c.total_cost_usd)} spent`);
+  text('spend',`All batches · ${num(c.passed_runs)} lessons from ${num(c.total_runs)} attempts`);
+  const liveSpend=workers.reduce((sum,w)=>sum+(w.cost_usd||0),0);
+  const facts=[['Per verified lesson',c.passed_runs && c.total_cost_usd!=null?money(c.total_cost_usd/c.passed_runs):'—'],
+    ['Verification rate',c.total_runs?`${Math.round(100*c.passed_runs/c.total_runs)}%`:'—'],
+    ['Teacher spend, all batches',money(c.total_cost_usd)],
+    ['Workers now',workers.length?(demo?`${workers.length} · replay`:`${workers.length} · ${money(liveSpend)}`):'None running']];
+  if(!$('collect-metrics').children.length)$('collect-metrics').innerHTML=facts.map(()=>'<div><span class="eyebrow"></span><strong></strong></div>').join('');
+  facts.forEach(([label,value],i)=>{const el=$('collect-metrics').children[i];el.firstChild.textContent=label;el.lastChild.textContent=value;});
   if (changed('rates',c.by_lang)) {
     distribution('rates',Object.entries(c.by_lang).map(([lang,d])=>
       [lang,d.passed,d.total,`${d.passed}/${d.total} · ${money(d.cost)}`]));
@@ -1849,21 +1999,44 @@ function renderCollect() {
   text('proxy',`${c.proxy.ok_200} successful calls · ${c.proxy.retries} retries`);
   if(changed('attempts',c.recent_results))table('attempts',c.recent_results,r=>
     `<td>${esc(r.title||shortId(r.task))}<br><small>${esc(shortId(r.task))}</small></td><td>${esc(r.model||'Not reported')}</td>`+
-    `<td class="${r.passed?'good':'muted'}">${r.passed?'Verified':'Skipped'}</td><td class="num">${num(r.turns)}</td><td class="num">${money(r.cost_usd)}</td>`+
+    `<td class="${r.passed?'good':'muted'}">${r.passed?'Lesson':'Skipped'}</td><td class="${r.passed?'muted':''}">${failedCheck(r)}</td><td class="num">${num(r.turns)}</td><td class="num">${money(r.cost_usd)}</td>`+
     `<td class="num">${!demo || Object.hasOwn(demo.traces,r.task)?traceButton(r.task,'Read trace',r):'—'}</td>`,'No teacher attempts yet.');
 }
 function renderPack() {
-  const c=state.curate;
+  const c=state.curate, ov=c.eval_overlap;
+  if(!ov || ov.status!=='checked'){
+    $('overlap-head').className='warn';text('overlap-head','Unchecked');
+    text('overlap-note',ov?.reason||'The packed lessons have not been compared with the exam manifest.');
+  } else if(!ov.checked){
+    $('overlap-head').className='muted';text('overlap-head','Nothing to check yet');
+    text('overlap-note',ov.unidentified?`${num(ov.unidentified)} packed lessons have no recorded repository or PR, so they cannot be compared with exam PRs.`:'Pack lessons to compare them with the exam PRs.');
+  } else {
+    const hits=ov.matches||[];
+    $('overlap-head').className=hits.length?'danger':'good';
+    text('overlap-head',`${hits.length} exact match${hits.length===1?'':'es'}`);
+    text('overlap-note',`${num(ov.checked)} lesson repository and PR pairs checked against ${num(ov.exam_prs)} ${ov.suite||'exam'} PRs.${hits.length?` Collision: ${hits.slice(0,3).map(m=>`${m.repo} #${m.pr}`).join(', ')}.`:''}${ov.unidentified?` ${num(ov.unidentified)} lessons have no recorded repository or PR.`:''} Matches repository and PR number only, not similar code.`);
+  }
   text('dataset',`${c.exported_count} lessons · ${num(c.total_tokens)} tokens · ${num(c.total_think_tokens)} reasoning tokens · ${c.sft_size_mb} MB`);
   if (changed('lengths',c.tok_bins)) {
     distribution('lengths',Object.entries(c.tok_bins).map(([bin,n])=>[bin,n,c.exported_count,`${n} lesson${n===1?'':'s'}`]));
   }
   if(changed('lessons',c.items))table('lessons',c.items,it=>`<td>${traceButton(it.id)}</td><td>${esc(it.lang)}</td><td class="num">${num(it.turns)}</td><td class="num">${num(it.approx_tokens)}</td><td class="num">${num(it.think_tokens)}</td>`,'No lessons packed yet.');
 }
-let chartPoints=[], inspected=null, chartWidth=0, chartKey='';
+let chartPoints=[], inspected=null, chartWidth=0, chartKey='', pinned=null, chartFull=false;
+function describePoint(index) {
+  const p=chartPoints[index];
+  show('loss-selected',!!p);
+  if(!p)return;
+  const values=state.train.points.map(q=>q.loss);
+  const med=k=>k>=4?values.slice(k-4,k+1).sort((a,b)=>a-b)[2]:null;
+  const m=med(index), before=med(index-1), after=state.train.points[index+1];
+  text('sel-head',`Step ${p.step} · Loss ${p.loss.toFixed(4)}`);
+  text('sel-note',m==null?'The 5-update median starts at the fifth update.':`5-update median ${m.toFixed(4)}${before!=null?` (was ${before.toFixed(4)})`:''}${after?` · Step ${after.step} was ${after.loss.toFixed(4)}`:''}`);
+}
 function inspect(index) {
   inspected=index;
   const p=chartPoints[index];show('hint',p);
+  describePoint(p?index:pinned??chartPoints.length-1);
   if (!p) return;
   text('hint',`Step ${p.step} · ${p.loss.toFixed(4)}`);
   $('hint').style.left=Math.max(0,Math.min(chartWidth-$('hint').offsetWidth,p.x-58))+'px';
@@ -1872,19 +2045,25 @@ function plot() {
   const svg=$('loss-svg'), points=state.train.points;
   const w=svg.clientWidth,h=svg.clientHeight;
   if(!w)return;
-  const key=`${state.train.base_model}:${points.length}:${points.at(-1)?.loss}:${h}`;
+  const key=`${state.train.base_model}:${points.length}:${points.at(-1)?.loss}:${h}:${chartFull}`;
   if(w===chartWidth && key===chartKey)return;
   chartKey=key;
   chartWidth=w;
   const values=points.map(p=>p.loss),last=points.at(-1);
   if (!last) {
     svg.innerHTML='<text x="10" y="80">Waiting for the first update</text>';
-    chartPoints=[];inspect(null);
+    chartPoints=[];pinned=null;inspect(null);show('chart-range',false);
     for (const id of ['loss-caption','loss-window','speed-window']) text(id,'');
     return;
   }
   const low=Math.floor(Math.min(...values)*10)/10, high=Math.max(low+.1,Math.ceil(Math.max(...values)*10)/10);
-  const x=step=>48+(step-1)/Math.max(1,last.step-1)*(w-70), y=v=>14+(high-v)/(high-low)*(h-48);
+  const totalSteps=state.train.total_steps||0, canWiden=totalSteps>last.step;
+  if(!canWiden)chartFull=false;
+  show('chart-range',canWiden);
+  $('chart-range').setAttribute('aria-pressed',chartFull);
+  text('chart-range',chartFull?'Fit completed updates':'Full run');
+  const span=chartFull?totalSteps:last.step;
+  const x=step=>48+(step-1)/Math.max(1,span-1)*(w-70), y=v=>14+(high-v)/(high-low)*(h-48);
   chartPoints=points.map(p=>({x:x(p.step),y:y(p.loss),step:p.step,loss:p.loss}));
   const end=chartPoints.at(-1);
   let grid='';
@@ -1892,7 +2071,7 @@ function plot() {
     const v=low+(high-low)*i/4, a=y(v);
     grid+=`<path d="M46 ${a}H${w-12}" stroke="var(--border)"/><text x="0" y="${a+4}">${v.toFixed(2)}</text>`;
   }
-  for(const n of new Set([1,Math.ceil(last.step/2),last.step]))grid+=`<text x="${x(n)}" y="${h-8}" text-anchor="middle">${n}</text>`;
+  for(const n of new Set([1,Math.ceil(span/2),span]))grid+=`<text x="${x(n)}" y="${h-8}" text-anchor="middle">${n}</text>`;
   // An isolated lesson can spike. Keep the raw observations and show a trailing
   // median only once five actual optimizer updates are available.
   const trend=[];
@@ -1902,28 +2081,33 @@ function plot() {
   }
   const raw=chartPoints.map(p=>`${p.x},${p.y}`).join(' ');
   svg.innerHTML=grid+`<text x="${w*.72}" y="${h-8}">Step</text>
-    <polyline points="${raw}" stroke="${trend.length?'var(--quiet)':'var(--ember)'}" stroke-width="1.5" fill="none"/>
+    <polyline points="${raw}" stroke="${trend.length?'var(--quiet)':'var(--ember)'}" stroke-width="1.5" fill="none"${trend.length?' stroke-dasharray="2 3"':''}/>
     <polyline points="${trend.join(' ')}" stroke="var(--ember)" stroke-width="2.5" fill="none"/>
     <circle cx="${end.x}" cy="${end.y}" r="4" fill="var(--text)"/>`;
   const med=arr=>{const s=arr.slice().sort((a,b)=>a-b);return s[Math.floor(s.length/2)];};
   const win=Math.min(15,Math.floor(values.length/2));
   const minVal=Math.min(...values);
-  text('loss-caption',win>=5?`Median ${med(values.slice(0,win)).toFixed(3)} → ${med(values.slice(-win)).toFixed(3)} · Min ${minVal.toFixed(3)}`:`Start ${values[0].toFixed(4)} → ${last.loss.toFixed(4)}`);
+  text('loss-caption',win>=5?`First ${win} median ${med(values.slice(0,win)).toFixed(3)} → last ${win} median ${med(values.slice(-win)).toFixed(3)} · Min ${minVal.toFixed(3)}`:`Start ${values[0].toFixed(4)} → ${last.loss.toFixed(4)}`);
   $('loss-window').classList.toggle('loss-legend',trend.length>0);
-  text('loss-window',trend.length?'Orange: 5-step median':'Raw loss per step');
+  text('loss-window',trend.length?'Solid orange: 5-update median · Dotted: raw loss':'Raw loss per update');
   const speeds=points.slice(-10).map(p=>p.tok_s).filter(v=>Number.isFinite(v) && v>0).sort((a,b)=>a-b);
   const mid=Math.floor(speeds.length/2);
   const median=speeds.length?(speeds[mid]+speeds[Math.floor((speeds.length-1)/2)])/2:null;
   text('speed-window',median?`${num(median)} tok/s median · ${speeds.length} reading${speeds.length===1?'':'s'}`:'');
-  if(inspected!==null)inspect(inspected);
+  if(pinned!==null && pinned>=chartPoints.length)pinned=null;
+  if(inspected!==null)inspect(inspected);else describePoint(pinned??chartPoints.length-1);
 }
 $('loss-svg').onpointermove=e=>{
   const x=e.clientX-e.currentTarget.getBoundingClientRect().left;
   if(chartPoints.length)inspect(chartPoints.reduce((n,p,i)=>Math.abs(p.x-x)<Math.abs(chartPoints[n].x-x)?i:n,0));
 };
 $('loss-svg').onpointerleave=$('loss-svg').onblur=()=>inspect(null);
-$('loss-svg').onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();inspect(Math.max(0,Math.min(chartPoints.length-1,(inspected??chartPoints.length)+(e.key==='ArrowLeft'?-1:1))));}};
+$('loss-svg').onclick=()=>{if(inspected!==null){pinned=inspected;describePoint(pinned);}};
+$('chart-range').onclick=()=>{chartFull=!chartFull;plot();};
+$('loss-svg').onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();inspect(Math.max(0,Math.min(chartPoints.length-1,(inspected??pinned??chartPoints.length)+(e.key==='ArrowLeft'?-1:1))));pinned=inspected;}};
 new ResizeObserver(()=>{if(state && step==='train')plot();}).observe($('loss-svg'));
+let trainTab='loss', tabPicked=false;
+$('train-tabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;trainTab=b.dataset.tab;tabPicked=true;renderTrain();};
 function renderTrain() {
   const t=state.train, p=t.points.at(-1), running=t.status==='running';
   const pref=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
@@ -1944,9 +2128,11 @@ function renderTrain() {
   if(!$('training').hidden) {
     const epNow=t.current_epoch||p?.epoch, epTot=t.total_epochs||p?.total_epochs;
     const vramCap=t.provider==='runpod' && rpActivePods()[0]?.gpu_vram_gb?rpActivePods()[0].gpu_vram_gb:t.vram_total_gb;
+    const outlook=trainOutlook(), done=t.points.length?t.points.at(-1).step:0;
+    const limitCell=running?(outlook?.tight?[outlook.tight.kind==='stop'?'Shutdown in':'Balance lasts',spanText(outlook.tight.s)]:['Shutdown in','Unknown']):['Peak VRAM',t.vram_peak_gb?`${t.vram_peak_gb} / ${vramCap||'—'} GB`:'—'];
     const metrics=pref
-      ? [[`${prefLabel} step`,`${t.simpo_step||0} / ${t.simpo_total_steps}`],['SFT steps',`${t.current_step||0} / ${t.total_steps||'—'}`],[`${prefLabel} loss`,t.simpo_loss!=null?t.simpo_loss.toFixed(4):'—'],['Margin / Pref',t.simpo_margin!=null?`${t.simpo_margin>=0?'+':''}${t.simpo_margin.toFixed(3)} · ${t.simpo_pref_acc??'—'}%`:'—'],['Peak VRAM',t.vram_peak_gb?`${t.vram_peak_gb} / ${vramCap||'—'} GB`:'—']]
-      : [['Step',`${t.current_step||0} / ${t.total_steps||'—'}`],['Epoch',epNow?`${epNow} / ${epTot||'—'}`:'—'],['Loss',p?p.loss.toFixed(4):t.last_loss!=null?t.last_loss.toFixed(4):'—'],['Tokens / sec',num(t.tok_s||null)],[running?'Remaining':'Elapsed',duration(running?t.eta_s:p?.elapsed_s)]];
+      ? [[`${prefLabel} step`,`${t.simpo_step||0} / ${t.simpo_total_steps}`],[`${prefLabel} loss`,t.simpo_loss!=null?t.simpo_loss.toFixed(4):'—'],['Margin / Pref',t.simpo_margin!=null?`${t.simpo_margin>=0?'+':''}${t.simpo_margin.toFixed(3)} · ${t.simpo_pref_acc??'—'}%`:'—'],limitCell]
+      : [['Updates complete',`${done} / ${t.total_steps||'—'}`],[p?`Loss at step ${p.step}`:'Loss',p?p.loss.toFixed(4):t.last_loss!=null?t.last_loss.toFixed(4):'—'],[running?'Finishes in':'Elapsed',running?(t.eta_s!=null?spanText(t.eta_s):'—'):duration(p?.elapsed_s)],limitCell];
     if (!$('metrics').children.length) $('metrics').innerHTML=metrics.map(()=>'<div><span class="eyebrow"></span><strong></strong></div>').join('');
     metrics.forEach(([label,value],i)=>{const el=$('metrics').children[i];el.firstChild.textContent=label;el.lastChild.textContent=value;});
     text('detail-metrics',pref?`Stage 2 ${prefLabel} · step ${t.simpo_step}/${t.simpo_total_steps} · gradient ${t.simpo_gnorm??'—'}`:p?`Step ${p.step} · gradient ${p.gnorm} · learning rate ${p.lr}`:'Waiting for the first update.');
@@ -1957,16 +2143,21 @@ function renderTrain() {
     text('lesson-label',t.current_micro?'Latest lesson · Micro '+t.current_micro:'Latest lesson');
     text('memory',t.vram_peak_gb?`${t.vram_peak_gb} / ${vramCap||'—'} GB`:'—');
     text('util',t.gpu_util==null?'—':t.gpu_util+'%');text('temp',t.gpu_temp==null?'—':t.gpu_temp+' °C');
-    plot();
+    text('m-speed',t.tok_s?`${num(t.tok_s)} tok/s`:'—');text('m-epoch',epNow?`${epNow} of ${epTot||'—'}`:'—');
+    if(t.status==='error' && !tabPicked)trainTab='log';
+    for(const b of $('train-tabs').children)b.setAttribute('aria-pressed',b.dataset.tab===trainTab);
+    for(const name of ['loss','lesson','metrics'])show('pane-'+name,trainTab===name);
+    if(trainTab==='loss')plot();
   }
-  show('activity',running || history || t.status==='error' || !!t.last_line);
+  const tabbed=!$('training').hidden;
+  show('activity',(running || history || t.status==='error' || !!t.last_line) && (!tabbed || trainTab==='log'));
   const provName=t.provider==='runpod'?'RunPod':'Colab';
   text('activity-title',running?`Live training log · ${provName}${t.external?' · External CLI run':''}`:`Last training log · ${provName}`);
   const logSrc=t.log_source||(t.provider==='runpod'?'runpod_train':'g4_train');
   if(!$('activity').hidden)loadLogs('run-log',logSrc);
   const fs=t.lesson_filmstrip;
   const hasStrip=!!(fs && fs.test && fs.fail && fs.patch_file && fs.patch_lines?.length && fs.pass);
-  show('lesson-strip',hasStrip);
+  show('lesson-strip',hasStrip && (!tabbed || trainTab==='lesson'));
   if(hasStrip){
     text('strip-label',fs.sample?'Packed lesson filmstrip':'Active lesson filmstrip');
     $('strip-lesson').dataset.trace=fs.id||'';
@@ -1997,6 +2188,20 @@ const caseDescriptions={
   swe26_mypy_narrow_lkv:'mypy narrowing',swe26_django_annot_transform:'Django queries'
 };
 const runKey=r=>JSON.stringify([r.model,r.run]);
+function shortRunTag(model, run) {
+  if (!run) return '';
+  if (!model) return run;
+  const ml=model.toLowerCase(), rl=run.toLowerCase();
+  if (rl===ml) return '';
+  for (const sep of ['-','_','/',' ']) {
+    if (rl.startsWith(ml+sep)) return run.slice(model.length+1);
+  }
+  return run;
+}
+function formatRunTitle(model, run) {
+  const m=model||'Student', tag=shortRunTag(m,run);
+  return tag?`${m} · ${tag}`:m;
+}
 let visibleRuns=[];
 function filterRuns() {
   const tier=$('tier').value, query=$('run-filter').value.trim().toLowerCase();
@@ -2007,10 +2212,11 @@ function filterRuns() {
   text('run-count',`${visibleRuns.length} of ${runs.length}`);
   table('board',visibleRuns,r=>{
     const bars=Array.from({length:r.total},(_,i)=>`<i class="${i<r.solved?'on':''}"></i>`).join('');
-    const name=`${esc(r.model)}${r.model!==r.run?`<small class="run">${esc(r.run)}</small>`:''}`;
-    return `<td>${runs.length>1?`<button class="run-name" title="Compare this run" aria-label="Compare ${esc(r.model)} / ${esc(r.run)}">${name}</button>`:name}</td>
+    const tag=shortRunTag(r.model,r.run);
+    const name=`${esc(r.model)}${tag?`<small class="run">${esc(tag)}</small>`:''}`;
+    return `<td>${runs.length>1?`<button class="run-name" title="Compare this run" aria-label="Compare ${esc(formatRunTitle(r.model,r.run))}">${name}</button>`:name}</td>
       <td class="num"><span class="segments" aria-hidden="true">${bars}</span>${r.solved}/${r.total}</td>
-      <td><small>${esc(r.tier)}</small></td><td class="num">${num(r.out_tokens)}</td><td class="num">${money(r.cost_usd)}</td>`;
+      <td><small>${esc(r.tier)}</small></td><td class="num">${num(r.out_tokens)}</td><td class="num">${r.cost_usd>0?money(r.cost_usd):r.tier==='LOCAL'?'Local':'Not reported'}</td>`;
   },runs.length?'':'Run the external evaluation to see results.');
   if (runs.length>1) highlightCandidate();
 }
@@ -2064,10 +2270,26 @@ function comparePair() {
       cell.setAttribute('aria-label',cell.title);
     });
   }
-  const delta=a.solved-b.solved;
-  text('verdict',delta?`${Math.abs(delta)} ${delta>0?'more':'fewer'} solved`:'Same score');
+  const delta=a.solved-b.solved, moved=gained.length+lost.length;
+  text('verdict',delta?`${Math.abs(delta)} ${delta>0?'more':'fewer'} solved`:moved?`Same score. ${gained.length} fix${gained.length===1?'':'es'} gained, ${lost.length} lost.`:'Same score');
+  // A rerun under the same model label shows whether a swap is run-to-run noise.
+  const changedTasks=tasks.filter(task=>a.tasks[task]!==b.tasks[task]);
+  const third=changedTasks.length && a.model===b.model?runs.find(r=>r!==a && r!==b && r.model===a.model):null;
+  const likeBase=third && changedTasks.every(task=>third.tasks[task]===b.tasks[task]);
+  const likeCand=third && changedTasks.every(task=>third.tasks[task]===a.tasks[task]);
+  text('pair-check',third?`A third run, ${third.run}, ${likeBase?'matches the baseline':likeCand?'matches the candidate':'differs from both'} on the changed task${changedTasks.length===1?'':'s'}. Check it before crediting the model.`:
+    changedTasks.length && a.model===b.model?'Both runs share one model label. A shared label alone does not prove matched settings.':'');
+  const word=v=>v?'<span class="good">Solved</span>':'<span class="danger">Missed</span>';
+  const rank=task=>a.tasks[task]===b.tasks[task]?2:a.tasks[task]?1:0;
+  show('pair-check-th',!!third);
+  if(third)text('pair-check-th',`Check · ${third.run}`);
+  show('pair-table',true);
+  $('pair-rows').innerHTML=tasks.slice().sort((x,y)=>rank(x)-rank(y)).map(task=>{
+    const r=rank(task);
+    return `<tr><td>${esc(caseDescriptions[task]||task)}</td><td class="${r===0?'danger':r===1?'good':'muted'}">${r===0?'Lost':r===1?'Gained':'Unchanged'}</td><td>${word(a.tasks[task])}</td><td>${word(b.tasks[task])}</td>${third?`<td>${word(third.tasks[task])}</td>`:''}</tr>`;
+  }).join('');
   $('changes').innerHTML=`<span class="good">${gained.length} gained</span><span class="${lost.length?'danger':'muted'}">${lost.length} lost</span><span class="muted">${tasks.length-gained.length-lost.length} unchanged</span>`;
-  const changes=[gained.length?`Gained ${gained.join(', ')}`:'',lost.length?`Lost ${lost.join(', ')}`:''].filter(Boolean);
+  const changes=[lost.length?`Lost ${lost.join(', ')}`:'',gained.length?`Gained ${gained.join(', ')}`:''].filter(Boolean);
   text('pair-note',changes.join(' · ') || 'Both runs solved the same cases.');
   if (visibleRuns.length>1) highlightCandidate();
 }
@@ -2089,7 +2311,7 @@ function populatePair(rows,tasks) {
   const counts=new Map();
   for (const r of rows) counts.set(r.model,(counts.get(r.model)||0)+1);
   for(const [select,chosen] of [[candidate,a],[baseline,b]]) {
-    select.replaceChildren(...rows.map(r=>new Option(counts.get(r.model)===1?r.model:`${r.model} / ${r.run}`,runKey(r))));
+    select.replaceChildren(...rows.map(r=>new Option(counts.get(r.model)===1?r.model:formatRunTitle(r.model,r.run),runKey(r))));
     select.value=runKey(chosen);
     const score=$(select.id+'-score');
     score.after(...tasks.map((task,i)=>{
@@ -2170,7 +2392,7 @@ function renderValidation(activeSuite) {
   const logPrefix=v.log_prefix||(isFinal?'exam':'val');
   const pct=v.total?100*v.done/v.total:null;
   text('val-eyebrow',v.active?(isFinal?`Live final exam · ${v.suite}`:`Live validation exam · ${v.suite}`):(isFinal?`Partial final exam · ${v.suite}`:`Latest validation exam · ${v.suite}`));
-  text('val-title',`${v.model||'Student'} · ${v.run}`);
+  text('val-title',formatRunTitle(v.model,v.run));
   text('val-age',v.active?(v.etime?`Running ${v.etime}`:'Live'):v.done<v.total?`${v.done}/${v.total} partial`:'Complete');
   const w=v.active_worker;
   show('val-open-log',!!w);
@@ -2180,10 +2402,10 @@ function renderValidation(activeSuite) {
   const ratePct=v.done?Math.round(100*v.passed/v.done):0;
   text('val-m2',v.done?`${v.passed} / ${v.done} (${ratePct}%)`:'0 solved');
   const b=v.baseline;
-  const delta=b?v.passed-b.same_passed:null;
+  const delta=b && v.done?v.passed-b.same_passed:null;
   $('val-m2').classList.toggle('good',v.passed>0 && (delta==null || delta>=0));
   text('val-m3-lbl',b?`vs ${b.run}`:'Baseline');
-  text('val-m3',b?`${delta>=0?'+':''}${delta} on same ${v.done} (${b.passed}/${b.done} total)`:'—');
+  text('val-m3',!b?'—':v.done?`${delta>=0?'+':''}${delta} on same ${v.done} (${b.passed}/${b.done} total)`:`— · ${b.passed}/${b.done} baseline`);
   $('val-m3').classList.toggle('good',delta!=null && delta>0);
   $('val-m3').classList.toggle('danger',delta!=null && delta<0);
   text('val-m4',w?`${examTaskName(w)} · ${w.phase}`:v.active?'Starting next bug…':v.done<v.total?'Stopped / partial':'Complete');
@@ -2205,7 +2427,13 @@ function renderValidation(activeSuite) {
     $('val-cur-phase').className=`eyebrow ${w.age_s>90?'warn':'good'}`;
     text('val-cur-title',w.title||'');
     text('val-cur-stats',`${w.turns} turns · ${w.tools} tools · ${num(w.out_tokens)} tok · ${duration(w.elapsed_s)} elapsed · updated ${w.age_s}s ago`);
-    text('val-cur-think',w.last_think||(w.last_tool?`Running ${w.last_tool} ${w.last_tool_args||''}`:'Waiting for next assistant event…'));
+    const rawArgs=String(w.last_tool_args||'');
+    const pathMatch=rawArgs.match(/['"](?:file_)?path['"]\s*:\s*['"]([^'"]+)['"]/);
+    const cmdMatch=rawArgs.includes('&& ') ? rawArgs.split('&& ').slice(1).join('&& ').replace(/['"}\s]+$/,'').trim() : '';
+    const detail=pathMatch?pathMatch[1]:cmdMatch?cmdMatch.slice(0,72):'';
+    const toolNote=w.last_tool?`Last tool: ${w.last_tool}${detail?' · '+detail:''}`:'';
+    show('val-cur-think',!!toolNote);
+    if(toolNote) text('val-cur-think',toolNote);
     loadLogs('val-log',`${logPrefix}:${workerKey(w)}`);
   }
   if(!valBreakdownInit){
@@ -2250,7 +2478,7 @@ function filterSregymRuns() {
       const key=sgRunKey(r), sel=key===chosen, act=!!r.active;
       const ttlTtm=(r.ttl_avg_s!=null || r.ttm_avg_s!=null)?`${r.ttl_avg_s!=null?duration(r.ttl_avg_s):'—'} / ${r.ttm_avg_s!=null?duration(r.ttm_avg_s):'—'}`:'—';
       const cachePct=r.in_tokens && r.cached_tokens!=null?` · ${Math.round(100*r.cached_tokens/r.in_tokens)}% cached`:'';
-      const sub=[r.run!==r.model?r.run:'',r.agent?`agent ${r.agent}`:'',act?`${r.attempted}/${r.total} running`:''].filter(Boolean).join(' · ');
+      const sub=[shortRunTag(r.model,r.run),r.agent?`agent ${r.agent}`:'',act?`${r.attempted}/${r.total} running`:''].filter(Boolean).join(' · ');
       const liveBadge=act?'<span class="sg-live-pill"><i class="sg-dot" aria-hidden="true"></i>Live</span>':'';
       return `<tr ${sel?'data-chosen':''}>
         <td><button type="button" class="run-name" aria-pressed="${sel}"><span class="sg-run-head">${liveBadge}<span>${esc(r.model)}</span></span>${sub?`<small class="run">${esc(sub)}</small>`:''}</button></td>
@@ -2337,7 +2565,7 @@ function renderSregym() {
   if(showBanner){
     const curLabel=meta[live.current_problem]?.label||live.current_problem||'Starting';
     const el=sgLivePhaseElapsed(live);
-    text('sg-banner-run',`${live.run} · ${live.model}`);
+    text('sg-banner-run',formatRunTitle(live.model,live.run));
     text('sg-banner-agent',live.agent||'stratus');
     text('sg-banner-phase',`${live.done}/${live.total} done · ${curLabel} · ${fmtPhase(live.current_phase)}${el!=null?' ('+duration(el)+')':''}`);
   }
@@ -2354,7 +2582,7 @@ function renderSregym() {
   const attempted=selected?(isLive?selected.done:selected.attempted):0;
   const total=fullTasks.length||17;
   text('sg-eyebrow',isLive?'Live SREGym run':selected?'SREGym run breakdown':`SREGym-Lite catalog · ${total} problems`);
-  text('sg-title',selected?`${selected.model} · ${selected.run}`:'SREGym-Lite (17 Kubernetes problems)');
+  text('sg-title',selected?formatRunTitle(selected.model,selected.run):'SREGym-Lite (17 Kubernetes problems)');
   text('sg-meta',selected?`Judge: ${selected.judge_model||selected.model}${selected.ts?' · updated '+selected.ts.slice(0,16).replace('T',' ')+'Z':''}`:'Evaluates Diagnosis (root-cause accuracy) and Mitigation (cluster recovery) on isolated Kind + Calico clusters.');
   show('sg-agent-badge',!!selected);
   if(selected) text('sg-agent-badge',`agent ${selected.agent||'stratus'}`);
@@ -2702,6 +2930,190 @@ function formatLocalStop(iso){
   const local=d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
   return remMin>0?`${local} (${Math.floor(remMin/60)}h\u00a0${remMin%60}m\u00a0left)`:local;
 }
+const spanText=s=>{
+  s=Math.max(0,Math.round(s));
+  const h=Math.floor(s/3600), m=Math.floor(s%3600/60), r=s%60;
+  return h?`${h}h ${String(m).padStart(2,'0')}m`:m?`${m}m ${String(r).padStart(2,'0')}s`:`${r}s`;
+};
+// Finish margin for the running job. Account runway uses the provider's total
+// rate; the cost to finish uses the rate of the resource the job runs on.
+// During SFT updates every view counts completed updates, so 00 and 04 agree.
+function stepProgress(train,pref){
+  if(pref || train.status!=='running' || !train.total_steps || !train.points.length)return null;
+  const done=train.points.at(-1).step;
+  return {pct:100*done/train.total_steps,detail:`${done} of ${train.total_steps} updates`};
+}
+function trainOutlook(){
+  const t=state.train, g=state.colab, rp=rpState();
+  if(t.status!=='running')return null;
+  const eta=Number.isFinite(t.eta_s)?t.eta_s:null;
+  const o={eta,limits:[],unknown:[],rows:[]};
+  if(t.provider==='runpod'){
+    const pods=rpActivePods(), pod=pods.find(p=>p.id===t.pod_id)||pods[0];
+    const rate=pod?.cost_per_hour>0?pod.cost_per_hour:t.cost_per_hour_usd>0?t.cost_per_hour_usd:null;
+    const total=rp.rate_per_hour_usd>0?rp.rate_per_hour_usd:null;
+    const stopMs=pod?.stop_at?Date.parse(pod.stop_at):NaN;
+    if(rp.balance_usd!=null && total){
+      const s=3600*rp.balance_usd/total;
+      o.limits.push({kind:'runway',s});
+      o.rows.push(['Account runway',`$${rp.balance_usd.toFixed(2)} ÷ ${usdRate(total)} = ${spanText(s)}`]);
+    } else {o.unknown.push('account balance');o.rows.push(['Account runway','Balance or rate not reported']);}
+    if(Number.isFinite(stopMs)){
+      const s=Math.max(0,(stopMs-Date.now())/1000);
+      o.limits.push({kind:'stop',s});
+      o.rows.push(['Pod shutdown',`${new Date(stopMs).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}, in ${spanText(s)}`]);
+    } else {o.unknown.push('pod stop time');o.rows.push(['Pod shutdown','Stop time not reported']);}
+    o.cost=rate!=null && eta!=null?rate*eta/3600:null;
+    o.costText=o.cost!=null?`$${o.cost.toFixed(2)}`:null;
+    if(o.cost!=null)o.costRow=`${usdRate(rate)} × ${num(Math.round(eta))} s ÷ 3,600 = ${o.costText}`;
+  } else {
+    const rate=g.rate_per_hour>0?g.rate_per_hour:null;
+    if(g.balance!=null && rate){
+      const s=3600*g.balance/rate;
+      o.limits.push({kind:'runway',s});
+      o.rows.push(['Compute-unit runway',`${g.balance.toFixed(1)} CU ÷ ${rate.toFixed(2)} CU/hr = ${spanText(s)}`]);
+    } else {o.unknown.push('Colab balance');o.rows.push(['Compute-unit runway','Balance or rate not reported']);}
+    o.cost=rate!=null && eta!=null?rate*eta/3600:null;
+    o.costText=o.cost!=null?`${o.cost.toFixed(1)} CU`:null;
+    if(o.cost!=null)o.costRow=`${rate.toFixed(2)} CU/hr × ${num(Math.round(eta))} s ÷ 3,600 = ${o.costText}`;
+  }
+  o.tight=o.limits.slice().sort((a,b)=>a.s-b.s)[0]||null;
+  o.margin=o.tight && eta!=null?o.tight.s-eta:null;
+  if(eta!=null)o.rows.push(['Training estimate',`${num(Math.round(eta))} s = ${spanText(eta)}`]);
+  if(o.margin!=null)o.rows.push(['Margin',`${spanText(o.tight.s)} − ${spanText(eta)} = ${spanText(Math.abs(o.margin))} ${o.margin<0?'short':'spare'}`]);
+  if(o.costRow)o.rows.push(['Cost to finish',o.costRow]);
+  o.rows.push(['Not included','Adapter download, GPU time after training, teacher API spend']);
+  return o;
+}
+// One sentence per workspace: can this continue, and what would change that.
+// Follow one packed lesson through every stage without losing its identity.
+function scanFollowed(){
+  const t=state.train, src=t.log_source||(t.provider==='runpod'?'runpod_train':'g4_train');
+  const key=`${followId}|${src}|${t.status}|${t.points.length}`;
+  if(followSteps.key===key)return;
+  followSteps.key=key;
+  if(demo){
+    const lines=demo.logs[src]||demo.logs.g4_train||[];
+    followSteps.steps=[...new Set(lines.map(l=>l.match(/\bstep=\s*(\d+)\/\d+\s+lesson=(\S+)/)).filter(m=>m && baseTaskId(m[2])===followId).map(m=>+m[1]))].sort((a,b)=>a-b);
+    return;
+  }
+  fetch(`/api/lesson/steps?source=${encodeURIComponent(src)}&id=${encodeURIComponent(followId)}`)
+    .then(r=>r.ok?r.json():null)
+    .then(d=>{if(followSteps.key===key){followSteps.steps=Array.isArray(d?.steps)?d.steps:null;renderLessonBar();}})
+    .catch(()=>{if(followSteps.key===key)followSteps.steps=null;});
+}
+function renderLessonBar(){
+  const items=state.curate.items, trainStages=['harvest','collect','pack','train'];
+  if(followId && !items.some(it=>it.id===followId))followId='';
+  // Never clutter 05 Compare (held-out benchmarks exclude packed training lessons).
+  // Show the picker on 03 Pack, or on 01/02/04 once a lesson is actively followed.
+  const visible=items.length>0 && trainStages.includes(step) && (step==='pack' || !!followId);
+  show('lesson-bar',visible);
+  if(!visible)return;
+  const dsFile=(state.curate.sft_path||'').split('/').pop()||'packed dataset';
+  text('follow-label',followId?'Following lesson':'Track packed lesson');
+  const titleById=new Map((state.harvest.tasks||[]).map(t=>[t.id,t.title||'']));
+  const optLabel=it=>{
+    const ttl=(titleById.get(it.id)||'').trim();
+    const snip=ttl?(ttl.length>46?ttl.slice(0,45)+'…':ttl):'';
+    return [shortId(it.id),it.lang,snip].filter(Boolean).join(' · ');
+  };
+  const pick=$('follow-select'), box=$('lesson-stages');
+  if(changed('follow-options',[items,titleById.size]))pick.replaceChildren(new Option(`None (${items.length} in ${dsFile})`,''),...items.map(it=>new Option(optLabel(it),it.id)));
+  if(pick.value!==followId)pick.value=followId;
+  show('follow-open',!!followId);
+  show('follow-clear',!!followId);
+  if(!followId){
+    if(box.dataset.key!=='none'){box.dataset.key='none';box.innerHTML=`<span class="muted">Select a training example from <code>${esc(dsFile)}</code> to highlight where it came from across 01–04.</span>`;}
+    return;
+  }
+  scanFollowed();
+  const steps=followSteps.steps;
+  const listed=steps?.length?steps.slice(0,4).join(', ')+(steps.length>4?` and ${steps.length-4} more`:''):'';
+  const chips=[['harvest',state.harvest.tasks.some(t=>t.id===followId)?'01 Found':'01 Not in pool'],['collect','02 Recorded'],['pack','03 Packed'],
+    ['train',listed?`04 Trained at step${steps.length>1?'s':''} ${listed}`:steps?'04 Not trained yet':'04 In dataset']];
+  const key=JSON.stringify([chips,step]);
+  if(box.dataset.key===key)return;
+  box.dataset.key=key;
+  box.innerHTML=chips.map(([id,label])=>`<button type="button" data-stage="${id}"${id===step?' aria-current="step"':''}>${esc(label)}</button>`).join('');
+}
+function markFollowed(){
+  const mark=(id,rows,match)=>rows.forEach((row,i)=>$(id).rows[i]?.classList.toggle('followed',!!followId && match(row)));
+  if(step==='harvest')mark('bugs',state.harvest.tasks,t=>t.id===followId);
+  if(step==='collect')mark('attempts',state.collect.recent_results,r=>baseTaskId(r.task)===followId);
+  if(step==='pack')mark('lessons',state.curate.items,it=>it.id===followId);
+}
+$('follow-select').onchange=e=>{followId=e.target.value;followPicked=true;followSteps={key:'',steps:null};updateLink();render();};
+$('follow-open').onclick=()=>{if(followId)openTrace(followId);};
+$('follow-clear').onclick=()=>{followId='';followPicked=true;followSteps={key:'',steps:null};updateLink();render();};
+$('lesson-stages').onclick=e=>{
+  const b=e.target.closest('button');
+  if(!b || !state)return;
+  selectStep(b.dataset.stage);
+  document.querySelector(`#${b.dataset.stage} tr.followed`)?.scrollIntoView({block:'nearest'});
+};
+function decide(){
+  const {train:t,collect:c,curate:d,harvest:h,managed}=state;
+  if(step==='train'){
+    const o=trainOutlook();
+    if(o){
+      const limitName=o.tight?.kind==='stop'?'the pod stops':'the balance runs out';
+      if(o.eta==null)return {tone:'Running',head:'Training is running. No finish estimate yet.',sub:o.tight?`${o.tight.kind==='stop'?'The pod stops':'The balance lasts'} ${o.tight.kind==='stop'?'in ':''}${spanText(o.tight.s)}.`:'',calc:o.rows};
+      if(o.margin<0)return {tone:`Warning · ${o.tight.kind==='stop'?'pod stops early':'balance runs out early'}`,cls:'warn',
+        head:`${o.tight.kind==='stop'?'The pod stops':'The balance runs out'} ${spanText(-o.margin)} before the estimated finish. Check the last saved adapter.`,
+        sub:'Work after the last saved adapter is lost if the GPU stops first.',calc:o.rows,action:['Review pod limits',()=>selectStep('compute')]};
+      if(o.margin!=null && !o.unknown.length)return {tone:'On track',cls:'good',head:`Training should finish about ${spanText(o.margin)} before ${limitName}.`,
+        sub:o.costText?`Estimated remaining compute cost ${o.costText}`:'',calc:o.rows};
+      return {tone:'Running',head:`Training should finish in about ${spanText(o.eta)}.`,
+        sub:`No finish margin is shown because the ${o.unknown.join(' and ')} ${o.unknown.length>1?'are':'is'} unknown.${o.costText?` Estimated remaining compute cost ${o.costText}.`:''}`,calc:o.rows};
+    }
+    if(t.status==='completed' && t.total_steps)return {tone:'Complete',cls:'good',head:`${models[modelKey(t.base_model)].name} finished ${t.current_step} of ${t.total_steps} updates.`,
+      sub:'Training loss does not show whether it fixes new bugs. Compare it on held-out bugs.'};
+    if(t.status==='error')return {tone:'Failed',cls:'warn',head:'Training stopped with an error.',sub:'The event log starts at the most recent line.'};
+    return null;
+  }
+  if(step==='harvest'){
+    if(!h.total || h.active || managed.harvest?.running)return null;
+    const langs=Object.values(h.by_lang).filter(n=>n>0).length, repos=h.by_repo.filter(([,n])=>n>0).length;
+    return {tone:'Pool ready',cls:'good',head:`${num(h.total)} bugs are eligible across ${langs} language${langs===1?'':'s'} and ${repos} repositor${repos===1?'y':'ies'}.`,
+      sub:`${h.excluded_eval_prs?`${h.excluded_eval_prs} exam PRs are held out. `:''}Recording is the first step that spends API money.`};
+  }
+  if(step==='collect'){
+    if(!c.total_runs)return null;
+    const checked=c.recent_results.filter(r=>!r.passed && typeof r.fail_to_pass==='boolean' && typeof r.pass_to_pass==='boolean');
+    const kept=checked.filter(r=>r.pass_to_pass && !r.fail_to_pass).length;
+    const each=c.passed_runs && c.total_cost_usd!=null?`${money(c.total_cost_usd/c.passed_runs)} per verified lesson. `:'';
+    return {tone:'Teacher spend · all batches',head:`${each}${num(c.passed_runs)} of ${num(c.total_runs)} attempts became lessons.`,
+      sub:checked.length?`${kept} of ${checked.length} skipped attempts with saved checks kept existing tests passing but did not fix the regression.`:''};
+  }
+  if(step==='pack'){
+    if(!d.exported_count)return null;
+    const seq=Number($('t-seq').value)||models[modelKey(t.base_model)].seq;
+    const over=d.items.filter(it=>it.approx_tokens>seq).length;
+    return {tone:'What the student will learn',head:'The student trains on the teacher’s responses and tool calls.',
+      sub:`${over} of ${d.items.length} lessons exceed the ${num(seq)}-token training window and are split into overlapping chunks.`};
+  }
+  return null;
+}
+let calcOpen=false;
+$('calc-toggle').onclick=()=>{calcOpen=!calcOpen;renderDecision();};
+function renderDecision(){
+  const spec=decide();
+  show('decision',!!spec);
+  if(!spec)return;
+  $('decision').classList.toggle('warn-state',spec.cls==='warn');
+  $('decision-tone').className='eyebrow'+(spec.cls?' '+spec.cls:'');
+  text('decision-tone',spec.tone||'');text('decision-head',spec.head||'');text('decision-sub',spec.sub||'');
+  const rows=spec.calc||[], open=calcOpen && rows.length>0;
+  show('calc-toggle',rows.length>0);
+  $('calc-toggle').setAttribute('aria-expanded',open);
+  text('calc-toggle',open?'Hide calculation':'Show calculation');
+  show('calc',open);
+  const key=JSON.stringify(rows);
+  if($('calc').dataset.key!==key){$('calc').dataset.key=key;$('calc').innerHTML=rows.map(([k,v])=>`<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');}
+  show('decision-action',!!spec.action);
+  if(spec.action){text('decision-action',spec.action[0]);$('decision-action').onclick=spec.action[1];}
+}
 function formatRunway(rp, g, t){
   const rpActive=rp.pods?.some(p=>['RUNNING','STARTING','CREATED'].includes(p.status));
   if(rpActive && rp.rate_per_hour_usd>0 && rp.balance_usd!=null){
@@ -2889,9 +3301,10 @@ function renderRunPod(){
   } else if(rpLogMode==='train' || rpLogMode==='recent-train'){
     const m=models[modelKey(train.base_model)];
     const prefLabel=train.stage==='dpo'?'DPO':'SimPO';
-    const pct=train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
+    const sp=stepProgress(train,pref);
+    const pct=sp?sp.pct:train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
     const phase=train.phase||(rpTraining?(pref?`Training ${prefLabel}`:'Training LoRA'):train.status==='completed'?'Complete':train.status==='error'?'Failed':'Stopped');
-    const detail=train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
+    const detail=sp?sp.detail:train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
     const speedEta=train.phase_eta?`ETA ${train.phase_eta}`:train.eta_s!=null && rpTraining?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${duration(train.eta_s)}`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
     const rpCap=activePods[0]?.gpu_vram_gb||train.vram_total_gb;
     text('rp-activity-title',`${rpTraining?'Pod workload':'Last RunPod job'} · ${m.name}`);
@@ -2977,7 +3390,7 @@ function renderRunPod(){
       setH('[data-pod-act="train"]',!(p.status==='RUNNING' && !rpTraining && state.curate.exported_count));
       const stepShort=onThisPod?(pref?`${train.stage.toUpperCase()} ${train.simpo_step}`:train.total_steps?`step ${train.current_step}`:'run'):'';
       const termBtn=card.querySelector('[data-pod-act="terminate"]');
-      const label=onThisPod?`Terminate pod · ${stepShort} · ${usdRate(p.cost_per_hour)}`:`Terminate pod · ${usdRate(p.cost_per_hour)}`;
+      const label=onThisPod?`Terminate pod · ends run at ${stepShort}`:'Terminate pod';
       if(termBtn.textContent!==label)termBtn.textContent=label;
       const aria=onThisPod?`Terminate pod, ends run at ${stepShort} and stops ${usdRate(p.cost_per_hour)} billing`:`Terminate pod and stop ${usdRate(p.cost_per_hour)} billing`;
       if(termBtn.getAttribute('aria-label')!==aria){termBtn.setAttribute('aria-label',aria);termBtn.title=aria;}
@@ -2992,8 +3405,8 @@ function renderCompute(){
   const colabTrain=train.status==='running' && train.provider!=='runpod';
   $('prov-runpod').setAttribute('aria-pressed',computeProvider==='runpod');
   $('prov-colab').setAttribute('aria-pressed',computeProvider==='colab');
-  const rpStatus=demo?(rpPods.length?usdRate(rp.rate_per_hour_usd):'not billing'):!rp.configured?'key needed':rp.error?'unavailable':managed.runpod_vm?.running?'provisioning':rpPods.length?usdRate(rp.rate_per_hour_usd):'not billing';
-  const colabStatus=demo?(managed.colab_vm?.running?'requesting':g.assignments.length?liveRate():'not billing'):g.error?'unavailable':managed.colab_vm?.running?'requesting':g.assignments.length?liveRate():'not billing';
+  const rpStatus=demo?(rpPods.length?'billing':'not billing'):!rp.configured?'key needed':rp.error?'unavailable':managed.runpod_vm?.running?'provisioning':rpPods.length?'billing':'not billing';
+  const colabStatus=demo?(managed.colab_vm?.running?'requesting':g.assignments.length?'billing':'not billing'):g.error?'unavailable':managed.colab_vm?.running?'requesting':g.assignments.length?'billing':'not billing';
   text('prov-runpod-status',rpStatus);
   $('prov-runpod-status').classList.toggle('good',!demo && rpPods.length>0);
   text('prov-colab-status',colabStatus);
@@ -3055,9 +3468,10 @@ function renderCompute(){
   } else if(computeLogMode==='train' || computeLogMode==='recent-train'){
     const m=models[modelKey(train.base_model)];
     const prefLabel=train.stage==='dpo'?'DPO':'SimPO';
-    const pct=train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
+    const sp=stepProgress(train,pref);
+    const pct=sp?sp.pct:train.progress_pct!=null?train.progress_pct:train.status==='completed'?100:pref&&train.simpo_total_steps?100*train.simpo_step/train.simpo_total_steps:train.total_steps?100*train.current_step/train.total_steps:null;
     const phase=train.phase||(colabTrain?(pref?`Training ${prefLabel}`:'Training LoRA'):train.status==='completed'?'Complete':train.status==='error'?'Failed':'Stopped');
-    const detail=train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
+    const detail=sp?sp.detail:train.phase_detail||(pref?`Step ${train.simpo_step}/${train.simpo_total_steps}`:train.total_steps?`Step ${train.current_step}/${train.total_steps}`:'');
     const speedEta=train.phase_eta?`ETA ${train.phase_eta}`:train.eta_s!=null && colabTrain?`${train.tok_s?num(train.tok_s)+' tok/s · ':''}${duration(train.eta_s)}`:pref && train.simpo_loss!=null?`loss ${train.simpo_loss.toFixed(4)} · pref ${train.simpo_pref_acc??'—'}%`:train.last_loss!=null?`loss ${train.last_loss.toFixed(4)}`:train.log_age_s!=null?`Updated ${train.log_age_s}s ago`:'—';
     text('request-title',`${colabTrain?'VM workload':'Last VM job'} · ${m.name}`);
     text('request-age',colabTrain?(train.log_age_s!=null && train.log_age_s>5?`Updated ${train.log_age_s}s ago`:'Live'):train.status==='completed'?'Complete':'');
@@ -3169,7 +3583,7 @@ function render() {
   text('signal-model',demo?'Replay only':rpAssigned && rpPods[0].ssh_direct?'Direct SSH':serving?`ColabLLM · ${q.stage}`:q?.connected?'ColabLLM standby':rp.configured?'RunPod ready':'Standby');
   text('build-label',`KILN ${$('version').textContent}`);
   text('connection',demo?'Replay · No billing':stale?'Runner disconnected':'Runner connected');
-  text('footer-summary',`${h.total} bugs · ${c.passed_runs} solutions · ${d.exported_count} packed · ${state.exam.leaderboard.length} evaluations`);
+  text('footer-summary',demo?'Recorded data':lastRefresh?`Last refresh ${lastRefresh}`:'');
   const rig=state.rig;
   const gb=mb=>(mb/1024).toFixed(1);
   const gbTot=mb=>Math.round(mb/1024);
@@ -3180,25 +3594,24 @@ function render() {
     $('rig-readings').innerHTML=readings.map(r=>`<p>${esc(r)}</p>`).join('');
   }
   if(step==='compute')$('compute-nav').setAttribute('aria-current','page');else $('compute-nav').removeAttribute('aria-current');
-  text('resource-state',stale?'GPU status unknown':rpAssigned && colabAssigned?`RunPod + Colab (${rpPods.length+g.assignments.length})`:rpAssigned?`RunPod · ${rpDeviceCompact}${rpPods.length>1?` + ${rpPods.length-1}`:''}`:colabAssigned?`Colab · ${device||'VM'}${g.assignments.length>1?` + ${g.assignments.length-1}`:''}`:
-    rpReq?'Provisioning RunPod':colabReq||serving?'Waiting for Colab':!rp.configured && missing.gpu?'GPU setup required':!rp.configured && g.error?'Compute unavailable':'No GPU assigned');
-  const resCostParts=[];
-  if(rpAssigned)resCostParts.push(`${rpRate}${rp.balance_usd!=null?` · $${rp.balance_usd.toFixed(2)}`:''}`);
-  if(colabAssigned)resCostParts.push(`${rate}${g.balance!=null?` · ${g.balance.toFixed(1)} CU`:''}`);
-  if(!resCostParts.length){
-    resCostParts.push('Not billing');
-  }
-  text('resource-cost',stale?'Last reading unavailable':resCostParts.join(' + '));
+  // Header: one billing state per provider, each in its own currency.
+  const rpHead=stale?'GPU status unknown':!rp.configured && !demo?'RunPod not connected':rp.error?'RunPod unavailable':rpAssigned?`RunPod ${rpRate||'billing, rate unknown'}${rpPods.length>1?` · ${rpPods.length} pods`:''}`:rpReq?'RunPod provisioning':'RunPod not billing';
+  const colabHead=stale?'Last reading unavailable':g.error?'Colab unavailable':missing.gpu && !demo?'Colab setup needed':colabAssigned?`Colab ${g.rate_per_hour?rate:'billing, rate unknown'}${g.assignments.length>1?` · ${g.assignments.length} VMs`:''}`:colabReq||serving?'Colab requesting':'Colab not billing';
+  text('resource-state',rpHead);text('resource-cost',colabHead);
+  $('resource-state').classList.toggle('billing',!stale && rpAssigned);
+  $('resource-cost').classList.toggle('billing',!stale && colabAssigned);
   const canRequest=!anyAssigned && !gpu && !training && !serving && (rp.configured || (!missing.gpu && !g.error));
   text('gpu-action',gpu?'View request':anyAssigned||training||serving?'Manage GPU':(!rp.configured && missing.gpu)?'Set up GPU':step==='compute' && !demo?'Review request':'Request GPU');
-  $('gpu-action').classList.toggle('primary',canRequest && step!=='compute');
+  const gpuPrimary=canRequest && step!=='compute';
   if(step==='compute')$('gpu-action').setAttribute('aria-current','page');else $('gpu-action').removeAttribute('aria-current');
   $('gpu-action').disabled=awaitingGPU||stale;
   const workers=c.active_workers.length;
-  const counts=[harvesting?'Scanning':`${h.total} bugs`,collecting?(workers?`${workers} worker${workers===1?'':'s'}`:'Recording'):`${c.passed_runs} saved`,`${d.exported_count} packed`,training?(prefActive?`${prefLabel} ${t.simpo_step||0}/${t.simpo_total_steps}`:t.total_steps?`${t.current_step||0}/${t.total_steps}`:t.progress_pct!=null?`${Math.round(t.progress_pct)}%`:'Starting'):t.status==='completed'?'Complete':'Idle',evaluating?`${val.done}/${val.total}`:`${state.exam.leaderboard.length} runs`];
+  // A step counts once its update lands; the step being collected is reported separately.
+  const doneStep=t.points.length?t.points.at(-1).step:0;
+  const counts=[harvesting?'Scanning':`${h.total} bugs`,collecting?(workers?`${workers} worker${workers===1?'':'s'}`:'Recording'):`${c.passed_runs} saved`,`${d.exported_count} packed`,training?(prefActive?`${prefLabel} ${t.simpo_step||0}/${t.simpo_total_steps}`:t.total_steps?`${doneStep}/${t.total_steps}`:t.progress_pct!=null?`${Math.round(t.progress_pct)}%`:'Starting'):t.status==='completed'?'Complete':'Idle',evaluating?`${val.done}/${val.total}`:`${state.exam.leaderboard.length} runs`];
   const stagesRunning=[harvesting,collecting,false,training,evaluating];
   stages.forEach((id,i)=>{
-    const button=$('steps').children[i];
+    const button=stepButtons()[i];
     button.tabIndex=id===step || (step==='compute' && i===0)?0:-1;
     if(id===step) button.setAttribute('aria-current','step'); else button.removeAttribute('aria-current');
     button.classList.toggle('active',!!stagesRunning[i]);text('count-'+id,counts[i]);show(id,id===step);
@@ -3230,8 +3643,8 @@ function render() {
       } else if(rpAssigned){
         const p0=rpPods[0];
         const rpTrain=training && t.provider==='runpod';
-        title=rpTrain?(prefActive?`Training ${prefLabel} · Step ${t.simpo_step} of ${t.simpo_total_steps} · ${model.name}`:t.total_steps?`Training · Step ${t.current_step} of ${t.total_steps} · ${model.name}`:`${t.phase||'Starting training'} · ${model.name}`):`RunPod ready · ${rpDevice}`;
-        status=`${p0.cloud||'RunPod'}${p0.datacenter?' ('+p0.datacenter+')':''} · ${usdRate(p0.cost_per_hour)}${rp.balance_usd!=null?` · $${rp.balance_usd.toFixed(2)} balance`:''}${rpTrain?(t.external?' · External CLI run':' · Managed run'):' · Idle, billing until terminated.'}`;
+        title=rpTrain?(prefActive?`Training ${prefLabel} · Step ${t.simpo_step} of ${t.simpo_total_steps} · ${model.name}`:t.total_steps?`Training ${model.name} · ${doneStep} of ${t.total_steps} updates complete`:`${t.phase||'Starting training'} · ${model.name}`):`RunPod ready · ${rpDevice}`;
+        status=`${p0.cloud||'RunPod'}${p0.datacenter?' ('+p0.datacenter+')':''}${rpTrain?(t.external?' · External CLI run':' · Managed run'):' · Idle, billing until terminated.'}`;
         if(p0.status==='RUNNING' && !rpTrain && d.exported_count)next=nav('Set up training','train');
       } else if(rpJob?.exit){
         title=[-15,130].includes(rpJob.exit)?'RunPod request stopped':'RunPod request failed';
@@ -3254,8 +3667,8 @@ function render() {
         title='Colab status unknown';status='Check the CLI connection and refresh Colab before requesting another VM.';
       } else if(colabAssigned){
         const colabTrain=training && t.provider!=='runpod';
-        title=colabTrain?(prefActive?`Training ${prefLabel} · Step ${t.simpo_step} of ${t.simpo_total_steps} · ${model.name}`:t.total_steps?`Training · Step ${t.current_step} of ${t.total_steps} · ${model.name}`:`${t.phase||'Starting training'} · ${model.name}`):`Colab ready · ${device||'VM'}`;
-        status=colabTrain?`Billing: ${rate} · ${g.balance==null?'Balance unavailable':g.balance.toFixed(1)+' CU balance'}.`:job?.exit===0 && job.endpoint===g.sessions?.[0]?.endpoint?`Use session kiln-g4 with the Colab CLI on the runner. Billing: ${rate}.`:job?.exit && job.endpoint?'Connection failed. The VM is still billing. Check the request log.':`Billing: ${rate}. Release the VM when finished.`;
+        title=colabTrain?(prefActive?`Training ${prefLabel} · Step ${t.simpo_step} of ${t.simpo_total_steps} · ${model.name}`:t.total_steps?`Training ${model.name} · ${doneStep} of ${t.total_steps} updates complete`:`${t.phase||'Starting training'} · ${model.name}`):`Colab ready · ${device||'VM'}`;
+        status=colabTrain?(t.external?'External CLI run':'Managed run'):job?.exit===0 && job.endpoint===g.sessions?.[0]?.endpoint?`Use session kiln-g4 with the Colab CLI on the runner. Billing: ${rate}.`:job?.exit && job.endpoint?'Connection failed. The VM is still billing. Check the request log.':`Billing: ${rate}. Release the VM when finished.`;
         if(trainable && !training && d.exported_count && !q?.busy)next=nav('Set up training','train');
       } else if(q?.stage==='failed'){
         title='Model launch failed';status='No VM reported. Check ColabLLM on the runner before retrying.';
@@ -3275,7 +3688,7 @@ function render() {
     if(h.excluded_eval_prs)status+=` ${h.excluded_eval_prs} exam PRs excluded.`;
     if(harvesting && !managed.harvest?.running && !demo)status+=' Manage this harvest in its original session.';
     else if(harvesting)stop=stopJob('Stop harvest','harvest/stop','Keep all verified bugs.');
-    else next=h.total?nav('Record solutions','collect'):action('Set up harvest',()=>configure('harvest'));
+    else next=h.total?action('Review teacher setup',()=>{selectStep('collect');configure('collect');}):action('Set up harvest',()=>configure('harvest'));
     if(h.total && !harvesting)newJob=action('Find more bugs',()=>configure('harvest'));
   } else if(step==='collect') {
     title=collecting?recordingTitle(c):`${c.passed_runs} verified solutions`;
@@ -3294,17 +3707,18 @@ function render() {
     show('export',d.exported_count && d.exported_count>=c.passed_runs);
   } else if(step==='train') {
     if(training) {
-      title=`Training ${model.name}${prefActive?` · ${prefLabel}`:''}`;
+      title=`Training ${model.name}`;
+      const epNow=t.current_epoch||t.points.at(-1)?.epoch, epTot=t.total_epochs||t.points.at(-1)?.total_epochs;
+      const trainStage=`${prefActive?prefLabel:'SFT'}${epNow?` · Epoch ${epNow} of ${epTot||'—'}`:''}`;
       if(t.provider==='runpod'){
         const pod=rpPods.find(p=>p.id===t.pod_id)||rpPods[0];
         const podRate=pod?.cost_per_hour!=null?usdRate(pod.cost_per_hour):t.cost_per_hour_usd!=null?usdRate(t.cost_per_hour_usd):'RunPod';
         const loc=pod?[pod.cloud,pod.datacenter].filter(Boolean).join(' · '):'RunPod';
-        status=`${t.run_title||d.exported_count+' lessons'} · RunPod ${loc} · ${podRate}${rp.balance_usd!=null?` · $${rp.balance_usd.toFixed(2)} balance`:''}`;
+        status=`${trainStage} · ${t.run_title||d.exported_count+' lessons'} · RunPod ${loc}`;
         if(t.external && !managed.runpod_train?.running && !demo)status+=' · External CLI run. Manage it in its original session.';
         else stop=stopJob('Stop training','train/stop','Stop the RunPod training controller. Terminate the pod separately to stop billing.');
       } else {
-        const cost=colabAssigned?`${demo?'Recorded rate':'Billing'}: ${rate}`:'No active VM reported';
-        status=`${t.run_title||d.exported_count+' lessons'} · ${cost} · ${g.balance==null?'Balance unavailable':g.balance.toFixed(1)+' CU balance'}`;
+        status=`${trainStage} · ${t.run_title||d.exported_count+' lessons'} · ${colabAssigned?`Colab ${device||'VM'}`:'No active VM reported'}`;
         if(t.external && !managed.g4_train?.running && !demo)status+=' · External CLI run. Manage it in its original session.';
         else stop=stopJob('Stop training','train/stop','Stop the training controller. Terminate the VM separately to stop billing.');
       }
@@ -3325,11 +3739,12 @@ function render() {
     const curSuite=resolvedExamSuite();
     if(evaluating){
       title=`Evaluating ${val.model||'student'} · ${val.done} of ${val.total}`;
+      const rtag=shortRunTag(val.model,val.run);
       if(val.suite==='sregym'){
-        status=`SREGym (${val.run}, ${val.profile||'svelte'}) · ${val.diag_passed||0} diagnosis, ${val.mit_passed||0} mitigation · Phase: ${fmtPhase(val.current_phase)}. External CLI run.`;
+        status=`SREGym (${[rtag||val.run,val.profile||'svelte'].join(', ')}) · ${val.diag_passed||0} diagnosis, ${val.mit_passed||0} mitigation · Phase: ${fmtPhase(val.current_phase)}. External CLI run.`;
       } else {
         const b=val.baseline;
-        status=`${val.suite} (${val.run}) · ${val.passed} solved, ${val.failed} failed${b?` · Baseline ${b.run}: ${b.same_passed}/${val.done} on same bugs (${b.passed}/${b.done} total)`:''}. External CLI run.`;
+        status=`${val.suite}${rtag?` · run ${rtag}`:''} · ${val.passed} solved, ${val.failed} failed${b?` · Baseline ${b.run}: ${val.done?`${b.same_passed}/${val.done} on same bugs (`:''}${b.passed}/${b.done} total${val.done?')':''}`:''}. External CLI run.`;
       }
     } else if(curSuite==='sregym'){
       title='Compare SREGym runs';
@@ -3354,13 +3769,20 @@ function render() {
   text('phase',step==='compute'?`GPU compute · ${computeProvider==='runpod'?'RunPod':'Google Colab'}${demo?' · Replay':''}`:step==='exam'?(evaluating?`05 / ${val.suite} live`:resolvedExamSuite()==='sregym'?`SREGym / ${(state.exam.sregym?.core_problems||[]).length} Kubernetes problems`:resolvedExamSuite()==='val'?'swe26-val / 18 validation bugs':`swe26 / ${state.exam.core_tasks.length} held-out bugs`):`0${stages.indexOf(step)+1} / ${stageNames[stages.indexOf(step)]}${demo?' · Replay':''}${demo?.paused && running?' paused':''}`);
   text('title',title);text('status',status);
   for(const [id,spec] of [['new-job',newJob],['next',next],['stop',stop]]){show(id,spec);if(spec){text(id,spec[0]);$(id).onclick=spec[1];}}
+  $('gpu-action').classList.toggle('primary',gpuPrimary && !next && step!=='train');
   show('pause',demo && running && step===active);text('pause',demo?.paused?'Resume replay':'Pause replay');
   const onComputeWithTrainBtn=step==='compute' && ((computeProvider==='runpod' && training && t.provider==='runpod') || (computeProvider==='colab' && training && t.provider!=='runpod'));
   show('follow',active && active!=='compute' && active!==step && !onComputeWithTrainBtn);$('follow').onclick=()=>selectStep(active);
   text('follow',training?'View training':evaluating?'View exam':collecting?'View workers':'View harvest');
-  const pNow=prefActive?t.simpo_step:t.total_steps?t.current_step:t.progress_pct;
+  const pNow=prefActive?t.simpo_step:t.total_steps?doneStep:t.progress_pct;
   const pTot=prefActive?t.simpo_total_steps:t.total_steps?t.total_steps:(t.progress_pct!=null?100:0);
   show('progress',training && step==='train' && pTot);
+  show('step-line',training && step==='train' && !!pTot);
+  if(training && pTot){
+    const cur=t.current_step||0, lastPoint=t.points.at(-1);
+    text('step-now',prefActive?`${prefLabel} step ${t.simpo_step||0} of ${t.simpo_total_steps}`:!t.total_steps?`${Math.round(t.progress_pct||0)}% through setup`:cur>doneStep?`Step ${cur} of ${t.total_steps} in progress${t.current_micro?` · Microbatch ${String(t.current_micro).replace('/',' of ')}`:''}`:`Step ${doneStep} of ${t.total_steps} complete`);
+    text('step-done',!prefActive && lastPoint?`Last completed update · Step ${lastPoint.step} · Loss ${lastPoint.loss.toFixed(4)}`:'');
+  }
   if(pTot) {
     $('progress').setAttribute('aria-valuemax',pTot);
     $('progress').setAttribute('aria-valuenow',Math.round(pNow||0));
@@ -3375,10 +3797,13 @@ function render() {
     $(key+'-form').querySelector('button:not([type=button])').disabled=!!({harvest:missing.harvest||harvesting,collect:missing.collect||collecting,train:running||blocker||stale})[key];
   }
   $('export').disabled=!!missing.pack;
+  renderLessonBar();
+  renderDecision();
   ({compute:renderCompute,harvest:renderHarvest,collect:renderCollect,pack:renderPack,train:renderTrain,exam:renderExam})[step]();
+  markFollowed();
   if($('raw').open)loadLogs('raw-log',$('log-source').value);
 }
-let refreshSequence=0, refreshTimer;
+let refreshSequence=0, refreshTimer, lastRefresh='';
 async function refresh(force=false) {
   const seq=++refreshSequence;
   clearTimeout(refreshTimer);
@@ -3389,6 +3814,7 @@ async function refresh(force=false) {
       const response=await fetch('/api/state'+(force?'?force_colab=1':''));
       if(!response.ok)throw Error('State unavailable');
       const data=await response.json();if(seq!==refreshSequence)return;state=data;sgLiveSyncAt=Date.now();
+      lastRefresh=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'});
     }
     show('error',false);
     awaitingGPU=false;
@@ -3412,6 +3838,7 @@ async function refresh(force=false) {
     $('rp-request').disabled=true;
     $('train-form').querySelector('button:not([type=button])').disabled=true;
     text('job-state','Status unknown');
+    if(!$('decision').hidden){$('decision-tone').className='eyebrow warn';text('decision-tone','Stale reading · last known values');}
     text('resource-state','GPU status unknown');
     text('resource-cost','Last reading unavailable');
     text('problem',state?'Connection lost. Readings are stale. Retrying…':'Unable to reach KILN. Check the local server.');

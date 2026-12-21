@@ -2,7 +2,7 @@
 
 KILN follows a warm, flat industrial process-control style shared with Azimuth. It handles two independent jobs. You can rent and manage GPU compute on RunPod Pods or Google Colab, and you can run an optional five-stage LoRA training pipeline.
 
-The first screen must show what is running, what is billing, and what you can do next without scrolling or opening a dialog. Ground every status in live measurements instead of generic summaries.
+The first screen must tell an operator whether to intervene. Show what is running, what is billing, and what you can do next without scrolling or opening a dialog. Ground every status in live measurements instead of generic summaries.
 
 Apply this guide to `index.html`, `docs/index.html`, charts, dialogs, screenshots, and user-facing copy. Use it for new work and any component you touch. Do not copy legacy rounded cards or restyle unrelated views.
 
@@ -12,7 +12,7 @@ Apply these rules to keep standalone compute usable without a dataset or trainin
 
 - Lead with the current operation, real progress, and the next action. Place billing rate, balance, runway, and blocking errors next to the decision. A title like `Training: Step 49 of 125` beats a hardware name.
 - Keep **Request GPU** or **Manage GPU** in the top header on every stage. Never hide provisioning inside a settings accordion or require dismissing a finished run first. Label finished runs as history.
-- Keep **00 GPU compute** provider-neutral with compact tabs for RunPod and Google Colab. State explicitly when a provider is not billing. Never mix dollar and compute-unit currencies in one telemetry cell.
+- Keep **00 GPU compute** provider-neutral with compact tabs for RunPod and Google Colab. State explicitly when a provider is not billing. Never mix dollar and compute-unit currencies in one header state or metric cell.
 - Show balance runway when a GPU is billing, alongside active training ETA when available. Report honest idle-shutdown states (`Paused`, countdown, armed minutes, or `Off`).
 - Scope **Colab model SKUs** to the Google Colab tab in **00 GPU compute**, and keep it visible there even when the selected Colab device has zero compatible models. Never imply that ColabLLM SKUs run on RunPod.
 - Align memory and estimated hourly rates by device. Label estimates clearly, separate model verification from live stock, and never claim availability without a live probe. Show the configuration, billing start, auto-stop failsafe, and shutdown policy before confirmation.
@@ -25,9 +25,22 @@ Apply these rules to keep standalone compute usable without a dataset or trainin
 - Place plain-English explanations beside every control and metric, then offer exact parameters, raw logs, loss masks, and traces on demand. Keep forms, scroll positions, reveal toggles, and active focus stable across live polls.
 - Keep stop and recovery buttons visible. Confirm every billable or destructive action before launch. Name the target resource and known rate. Never imply that a public replay is live or billable.
 
+## One decision per workspace
+
+Apply these rules to every stage:
+
+- Open each workspace with one decision panel that says in a sentence whether work can continue and what would change that. Put the supporting calculation one click away. Hide the panel when there is nothing to decide.
+- Show a positive assurance such as **On track** only when every limit that applies is known and fresh. A known shortfall warrants a warning even when another limit is unknown. When a reading is stale, keep the last values, label them stale, and remove the assurance.
+- Use the provider's total rate for account runway and the rate of the matched pod or VM for the cost to finish. Name what the estimate leaves out.
+- Count a training step once its update lands. Report the step being collected and its microbatch separately. Use the same count on **00 GPU compute**, **04 Train**, the rail, and the progress bar.
+- Show the hourly rate once in the header. Repeat it only on the resource itself and in a confirmation.
+- Keep at most one filled orange action in a workspace. A healthy live run can have none.
+- Keep explanations next to their evidence behind a specific label. Never make an operator pick a skill level.
+- Let an operator follow one packed lesson across the training stages (`01`–`04`) with its identity intact.
+
 ## Status first, story second
 
-On desktop screens, use the Azimuth console layout. Put a narrow command rail on the left and a header with telemetry across the top. Put the primary workspace in the center and an inspector on the right with the main action at the top. Anchor a fixed status footer across the bottom. On narrow screens, collapse hardware comparisons behind the selected device, lay out the five stages horizontally, and keep GPU controls in the header. Never hide a running job while inspecting past results.
+On desktop screens, use the Azimuth console layout. Put a narrow command rail on the left, grouped as Workspace, Training, and Benchmarks, and a header that carries one billing state per provider. Put the primary workspace in the center and an inspector on the right with the main action at the top. Anchor a fixed status footer across the bottom. On narrow screens, collapse hardware comparisons behind the selected device, lay out the five stages horizontally, and keep GPU controls in the header. Never hide a running job while inspecting past results.
 
 | State | Must answer without scrolling or opening a panel |
 | --- | --- |
