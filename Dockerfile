@@ -8,7 +8,7 @@ RUN apt-get update \
     && useradd --uid 10001 --create-home --home-dir /data kiln
 
 WORKDIR /app
-COPY server.py runpod_gpu.py request_gpu.py index.html VERSION LICENSE ./
+COPY server.py runs.py runpod_gpu.py request_gpu.py index.html VERSION LICENSE ./
 COPY bench ./bench
 
 ENV HOME=/data \

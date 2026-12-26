@@ -65,6 +65,7 @@ Keep the local port at 3030. The server only answers requests addressed to `127.
 | Area | Status |
 | --- | --- |
 | **00 GPU compute** on RunPod | Works with a RunPod key. The image includes `ssh`, `scp`, and `ssh-keygen`. |
+| **Runs** | Shows the jobs that the pod itself starts. Runs you record on another machine stay there. |
 | **05 Compare** | Shows the bundled `swe26` and SREGym manifests. Recorded runs appear when their result files are present under `/data/bench`. |
 | **00 GPU compute** on Colab | Shows **Setup needed**. The image does not include `google-colab-cli` or ColabLLM. |
 | **01** to **04** | Show **Setup required**. The harvest, collect, pack, and training scripts live outside this repository. |

@@ -55,7 +55,7 @@ Training requires a packed JSONL dataset and either one running RunPod GPU pod o
    - **Gradient accumulation** sets how many training chunks the trainer averages before each weight update.
    - **Training window** sets the maximum token chunk processed at once during training to prevent out-of-memory errors. Longer lessons split into overlapping chunks instead of dropping tokens. For Qwen4 on 80 GB GPUs, use `8192`.
    - **Learning rate** sets the weight update step size and displays the plain decimal next to scientific notation.
-   - **Stop VM or terminate pod when finished** defaults to unchecked so you can train a second student on the same GPU. The 10-minute idle shutdown timer still guards against forgotten sessions. Check it to stop or terminate the GPU right after KILN downloads the finished adapter.
+   - **Stop VM or terminate pod when finished** defaults to unchecked so you can train a second student on the same GPU. Idle shutdown still ends a forgotten session. On RunPod it deletes the pod and its volume. Check this box to stop or terminate the GPU right after KILN downloads the finished adapter.
 6. If you want to restore the selected student's defaults, click **Reset defaults**.
 7. Click **Start training**, then click **Confirm**.
 
@@ -74,11 +74,13 @@ python3 bench/swe26/build.py
 SWE26_BASE_URL=http://127.0.0.1:8090/v1 ./bench/swe26/run.sh auto my-model-s1
 ```
 
-KILN reads downloaded adapters from `KILN_STATE_DIR/adapters`, completed runs from `KILN_SWE26_DIR/results.jsonl`, and active live exam runs from `SWE26_OUT_ROOT`.
+KILN reads downloaded adapters from `KILN_STATE_DIR/adapters`, completed runs from `KILN_SWE26_DIR/results.jsonl`, and active live exam runs from `SWE26_OUT_ROOT`. It also reads the results of every exam you record with the `kiln` command and lists them in the **Exam** menu. See [Record runs and compare exams](runs.md).
 
-KILN also includes a runnable [`bench/sregym/`](../bench/sregym/README.md) wrapper for the 17-problem `sregym-lite` Kubernetes diagnosis and mitigation benchmark. Switch between **swe26**, **swe26-val**, and **SREGym** at the top of **05 Compare**.
+KILN also includes a runnable [`bench/sregym/`](../bench/sregym/README.md) wrapper for the 17-problem `sregym-lite` Kubernetes diagnosis and mitigation benchmark. Switch between exams at the top of **05 Compare**.
 
 1. Click **05 Compare** in the left rail.
 2. Follow any active `swe26`, `swe26-val`, or `SREGym` run live as tasks complete.
-3. On **swe26**, select a **Candidate** run and a **Baseline** run, review the pass matrix, and click **Copy results** to render a PNG comparison image. Review displayed model names and scores before posting the image.
-4. On **SREGym**, select a recorded run to inspect per-problem diagnosis and mitigation results, TTL and TTM, token counts, profile badges (`svelte` or `full`), and ATIF-v1.7 trajectories.
+3. Click a row in the grid to make it the baseline. KILN averages repeated runs of one model, and the page title says whether the gap is bigger than chance.
+4. Read the pane next to the grid to see which bugs the candidate lost and gained, with their traces.
+5. To share the scores, click **Copy results** under the grid. Review displayed model names and scores before posting the image.
+6. On **SREGym**, open **Recorded runs** and select a run to inspect per-problem diagnosis and mitigation results, TTL and TTM, token counts, profile badges (`svelte` or `full`), and ATIF-v1.7 trajectories.

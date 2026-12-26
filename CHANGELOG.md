@@ -2,6 +2,51 @@
 
 All notable changes to KILN are listed in this file.
 
+## Unreleased
+
+**Before you update.** Idle shutdown for RunPod now works. Until now it never deleted a pod. KILN now deletes a pod that stays idle past your limit, with its volume and every file on it. Check **Idle stop** on the RunPod row of **00 GPU compute** first.
+
+### Console
+
+- **00 GPU compute** lists every GPU, rented or local, with its job, finish time, and cost. This replaces the RunPod and Colab tabs. Pick a row to open its log, pace, and controls next to the list.
+- The title of **00 GPU compute** says whether something needs you, such as a rented GPU with no job, or a stop time that comes before the job is done.
+- **Stop job** ends a recorded job on your own GPU, with everything it started. `POST /api/runs/stop` does the same.
+- KILN reads counts such as `[52/82]` from the log of a run and estimates when the run finishes.
+- Tables and logs scroll within the workspace on desktop screens.
+
+### Runs
+
+- **Runs** lists every job that KILN starts, with live status, results, time, cost, and logs. Finished runs stay in the list.
+- The new `kiln` command (`runs.py`) records your own scripts. Put `kiln run --` in front of a command. [Record runs and compare exams](docs/runs.md) explains it.
+- `bench/swe26/run.sh` records itself when the `kiln` command is installed. Its result rows now name the thinking level, context size, time limit, extra prompt, end time, and work folder.
+- The cost of a RunPod pod goes to the run that uses it. A pod that no run uses gets a row of its own.
+
+### Compare
+
+- **05 Compare** shows every model against every task in one grid. The title gives the verdict, and the pane next to the grid lists the tasks that changed, with their traces. Click a row to make it the baseline.
+- The **Exam** menu lists every exam you record. Live exams open on the current worker.
+- Repeated runs of one model share a row that shows their average.
+- KILN works out how often chance alone gives a gap this big, from how often repeats change a result. It calls a gap a difference only below 1 time in 20.
+- Runs that stopped early are hidden, with their count and a button that lists them.
+- The live exam panel shows tokens per second and lets you pick the baseline.
+- When several exams run at once, the live panel shows one and names the others. Before, it could mix the progress of one with the log of another.
+
+### Colab billing
+
+- A `kiln run` job on a Colab VM holds that VM, so idle shutdown leaves it alone. The job names the VM in its command, by session or endpoint.
+- A run that writes nothing for an hour stops holding its VM, so a hung job can't bill forever.
+
+### RunPod billing
+
+- A stopped pod shows what its volume costs until you delete it. Before, KILN said that nothing was billing.
+- KILN warns when your balance runs out before the stop time, and launches only after you check **Launch anyway**. `POST /api/runpod/request` refuses such a launch with `"needs": "allow_low_balance"`.
+- One failed check no longer restarts the idle timer. KILN keeps the last reading and shows its time.
+
+### Reliability
+
+- One bad result row no longer blanks the page. KILN names the part it can't read and keeps showing the last good data.
+- Unit tests cover billing, idle shutdown, run records, `run.sh`, the GPU list, and the comparison math. They run in CI and need no API key.
+
 ## v0.4.0, 2026-12-20
 
 - Rebuilt the console around one decision per workspace:

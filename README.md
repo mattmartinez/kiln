@@ -23,18 +23,19 @@ Try the [live interactive demo](https://mattmartinez.github.io/kiln/) in your br
 
 ## What KILN does
 
-KILN combines three independent workflows in one local console. You can use standalone GPU compute without any training dataset, run the bundled benchmarks against your own local or hosted models, or drive the full distillation loop end to end.
+KILN combines three independent workflows in one local console. You can use standalone GPU compute without any training dataset, run the bundled benchmarks against your own local or hosted models, or drive the full distillation loop end to end. **Runs** keeps the history of all three, and of your own scripts.
 
 ### 1. Standalone GPU and TPU compute (`00 GPU compute`)
 
 Provision, inspect, connect to, serve models on, and shut down cloud hardware across two providers without leaving the console.
 
-- **Separate RunPod and Colab billing states.** The header reports the RunPod hourly USD rate separately from the Google Colab compute-unit (CU) rate and states explicitly whenever a provider is not billing. During a run, **04 Train** compares the estimated finish with the pod stop time and balance runway.
-- **RunPod Pods over REST API v2 (`runpod_gpu.py`).** Launch direct-SSH pods (`runpod/pytorch:3.1.0-cu1281-torch2121-ubuntu2404`, PyTorch 2.12.1 and CUDA 12.8.1) on Secure or Community Cloud, either targeting a single GPU or using `AUTO` waterfall fallback. KILN sets up Ed25519 SSH keys automatically, configures server-side `stopAt` failsafes, masks pod IDs and direct SSH endpoints behind **Reveal** while keeping one-click **Copy SSH** available, and separates **Stop training** from named **Terminate pod** actions.
-- **Four-layer RunPod idle watchdog.** Before counting idle time toward automatic pod termination, KILN checks managed jobs, active external RunPod training logs (`logs/runpod*-train.log`), local SSH or runner processes targeting the pod, and live NVML GPU utilization at or above 10 percent.
-- **Google Colab GPUs and TPUs (`request_gpu.py`).** Request a single device or run automatic `WATERFALL` capacity retries across G4, H100, and A100 High-RAM with a newest-first attempt log showing HTTP 503 and 429 reasons. Assigned VMs bind directly to session `kiln-g4` in `google-colab-cli` for `colab exec`, `colab upload`, and `colab download`.
-- **ColabLLM model serving and SKU catalog.** Browse all runnable **Colab model SKUs** by model, quantization, hardware, context length, verification status, and estimated hourly CU rate, then serve compatible models on a new or attached Colab VM with live Hugging Face download and weight-loading progress.
-- **Persistent idle shutdown policies.** Configure automatic idle termination from 1 to 240 minutes independently for RunPod and Colab. Settings persist across restarts in `~/.local/state/kiln/idle-settings.json`.
+- **One list for every GPU.** See each GPU, rented or local, with its job, finish time, and cost. Pick a row to get its log, pace, and controls. The page title warns you when a rented GPU has no job, and when a stop time or an empty balance would end a job early.
+- **Separate RunPod and Colab billing states.** The header reports the RunPod hourly USD rate separately from the Google Colab compute-unit (CU) rate and states explicitly whenever a provider is not billing. A stopped pod still pays for its volume, so KILN shows that cost until you delete the pod. When a provider doesn't answer, KILN keeps the last reading and shows its time. During a run, **04 Train** compares the estimated finish with the pod stop time and balance runway.
+- **RunPod Pods over REST API v2 (`runpod_gpu.py`).** Launch direct-SSH pods (`runpod/pytorch:3.1.0-cu1281-torch2121-ubuntu2404`, PyTorch 2.12.1 and CUDA 12.8.1) on Secure or Community Cloud, either targeting a single GPU or using `AUTO` waterfall fallback. KILN sets up Ed25519 SSH keys automatically, sets a stop time on RunPod's side (`stopAt`), warns before launch when your balance runs out before that time, masks pod IDs and direct SSH endpoints behind **Reveal** while keeping one-click **Copy SSH** available, and separates **Stop training** from named **Terminate pod** actions.
+- **RunPod idle shutdown.** KILN deletes an idle pod and its volume, so forgotten pods stop costing money. A pod counts as busy while KILN uses it, a training log (`logs/runpod*-train.log`) grows, a live run names it, a local SSH or runner process targets it, or its GPU use is at 10 percent or more.
+- **Google Colab GPUs and TPUs (`request_gpu.py`).** Request a single device or run automatic `WATERFALL` capacity retries across G4, H100, and A100 High-RAM with a log of every attempt that shows HTTP 503 and 429 reasons. Assigned VMs bind directly to session `kiln-g4` in `google-colab-cli` for `colab exec`, `colab upload`, and `colab download`.
+- **ColabLLM model serving and SKU catalog.** Browse all runnable **Model SKUs** by model, quantization, hardware, context length, verification status, and estimated hourly CU rate, then serve compatible models on a new or attached Colab VM with live Hugging Face download and weight-loading progress.
+- **Persistent idle shutdown policies.** Configure automatic idle termination from 1 to 240 minutes independently for RunPod and Colab. Settings persist across restarts in `~/.local/state/kiln/idle-settings.json`. A `kiln run` job whose command names its Colab VM keeps that VM until the job writes nothing for an hour.
 
 ### 2. Optional five-stage LoRA distillation pipeline (`01` through `05`)
 
@@ -46,7 +47,7 @@ Turn real merged GitHub pull requests into verified training lessons, train BF16
 | **02 Record** | Teacher API + offline sandbox | Runs parallel `collect.py` workers, detects the actual teacher model ID and reasoning effort from each worker's `stdout.jsonl` assistant events, reports cost per verified lesson, verification rate, and **Failed check** causes, and opens raw worker logs or saved traces on click. |
 | **03 Pack** | Local CPU and disk ($0) | Exports passing trajectories via `export_sft.py` into a clean JSONL dataset, checks exact repo and PR overlap against the `swe26` exam manifest, shows a token-mask legend (**Trained** vs **Context**), plots token lengths, and lets you follow any packed lesson across **01**–**04** via **Track packed lesson**. |
 | **04 Train** | RunPod Pod or Colab G4, H100, A100 High-RAM | Configures epochs, gradient accumulation, overlapping training windows, learning rate (with plain decimal preview), and optional completion shutdown. Leads with a finish-margin decision panel (**On track** or shortfall warning with **Show calculation**) and splits live evidence into **Loss**, **Current lesson** (with a three-frame **Lesson filmstrip**), **Metrics**, and **Event log** tabs. |
-| **05 Compare** | Local eval suites | Compares completed and live runs across **`swe26`**, **`swe26-val`**, and **`SREGym`**, leads side-by-side comparisons with losses first and optional third-run checks, tracks downloaded adapters, inspects full trajectories, and exports shareable PNG scorecards. |
+| **05 Compare** | Local eval suites | Compares completed and live runs across **`swe26`**, **`swe26-val`**, and **`SREGym`**, lists your recorded exams in the **Exam** menu, shows every model against every task in one grid, averages repeated runs of one model, says whether a gap is bigger than chance, tracks downloaded adapters, inspects full trajectories, and exports shareable PNG scorecards. |
 
 ### 3. Bundled agent benchmarks and live tracking (`bench/swe26/` and `bench/sregym/`)
 
@@ -56,7 +57,21 @@ KILN ships two runnable benchmark suites in the repository and reads their resul
 - **`swe26-val`.** Tracks live and completed 18-bug held-out validation runs between training iterations with per-bug baseline deltas and live worker logs.
 - **`SREGym` (`bench/sregym/`).** Includes the 17-problem `sregym-lite` Kubernetes incident catalog (`Hotel Reservation`, `Social Network`, `Astronomy Shop`), an isolated 4-node Kind + Calico wrapper (`run.sh` uses a dedicated kubeconfig under `/tmp/sregym-kiln/kubeconfig` and never modifies `~/.kube/config`, with `SREGYM_SUDO=auto`, local OpenAI-compatible routing, and post-run ownership recovery), and `report.py` for summary tables and `--ingest` normalization. On **05 Compare**, KILN auto-focuses live SREGym runs above the fold with a pulsing `LIVE` badge, 7-stage phase pipeline (`Deploy` to `Cleanup`), ticking elapsed timer, live `omp.jsonl`, `driver.log`, and `phases_attempt*.jsonl` streaming, separate **Diagnosis** and **Mitigation** outcomes, TTL and TTM timings, `svelte` vs `full` profile badges, and ATIF-v1.7 trajectory inspection.
 
-### 4. Safety, privacy, and local-first architecture
+### 4. Run history for KILN and your own scripts (`Runs`)
+
+KILN records every job it starts. The `kiln` command records your own scripts the same way:
+
+```bash
+kiln run -- python3 my_script.py
+```
+
+- **One list for everything.** **Runs** shows live status, results, time, cost, and logs, whoever started the run. A finished run stays in the list.
+- **Pod cost per run.** The cost of a RunPod pod goes to the run that uses it. A pod that no run uses gets a row of its own.
+- **Exam settings on record.** Each exam run keeps its thinking level, context size, time limit, and model server, so you know what you compare.
+
+See [Record runs and compare exams](docs/runs.md) to set up the command.
+
+### 5. Safety, privacy, and local-first architecture
 
 - **Zero runtime dependencies.** Pure Python standard library (`ThreadingHTTPServer` + Server-Sent Events) serving one self-contained `index.html` with local monospace fonts and zero external CDNs.
 - **Explicit billing and termination guardrails.** Every `POST` control route requires same-origin `Origin` and `Host` matching plus `X-Kiln-Control: 1`. Billable launches require `confirm_billing: true`, terminations require `confirm_terminate: true`, and confirmation dialogs name the target resource, active step loss, and hourly rate before action.
@@ -137,15 +152,15 @@ Every screenshot below comes from the public replay in `docs/index.html`.
 
 ### Standalone GPU compute on RunPod
 
-Switch between RunPod and Google Colab inside **00 GPU compute**. The header shows one billing state per provider. Launch direct-SSH PyTorch 2.12.1 and CUDA 12.8.1 pods on Secure or Community Cloud with server-side `stopAt` failsafes, masked pod IDs and SSH commands until revealed, distinct training stop and pod termination controls, and automatic idle shutdown.
+**00 GPU compute** has one row for each GPU, rented or local, with its job, finish time, and cost. Pick a row to open its log and controls next to the list. The header shows one billing state per provider. Launch direct-SSH PyTorch 2.12.1 and CUDA 12.8.1 pods on Secure or Community Cloud with a stop time on RunPod's side, a balance check before launch, masked pod IDs and SSH commands until revealed, distinct training stop and pod termination controls, and automatic idle shutdown.
 
-![KILN GPU compute view showing a live RunPod Blackwell pod, per-provider billing states in the header, masked SSH controls, and pod workload summary](docs/preview-compute-runpod.png)
+![KILN GPU compute view with a RunPod pod that trains at the top of the GPU list, and its controls, workload numbers, masked SSH command, and idle stop in the pane next to it](docs/preview-compute-runpod.png)
 
 ### Standalone GPU compute on Google Colab
 
-Pick a single Colab GPU or TPU, or run automatic waterfall retries across G4, H100, and A100 High-RAM. Follow progress in a newest-first attempt log that shows HTTP 503 and 429 reasons. Use session `kiln-g4` in `google-colab-cli`, browse **Colab model SKUs**, or serve a compatible model in ColabLLM.
+Pick a single Colab GPU or TPU, or run automatic waterfall retries across G4, H100, and A100 High-RAM. Follow every attempt in a log that shows HTTP 503 and 429 reasons. Use session `kiln-g4` in `google-colab-cli`, browse **Model SKUs**, or serve a compatible model in ColabLLM.
 
-![KILN GPU compute Colab tab showing a live waterfall request, round progress bar, newest-first attempt log, and idle shutdown row](docs/preview-compute.png)
+![KILN GPU compute view with a live Colab request, and its device, round, last answer, billing state, and attempt log in the pane next to the GPU list](docs/preview-compute.png)
 
 ### Find verified bugs
 
@@ -173,9 +188,9 @@ Select a student model and any connected RunPod pod or Colab GPU, then adjust ep
 
 ### Compare benchmark runs (`swe26`, `swe26-val`, and `SREGym`)
 
-Switch between **swe26**, **swe26-val**, and **SREGym** at the top of **05 Compare**. Inspect live runs above the fold, compare any two `swe26` runs side by side with lost tasks listed first and third-run checks when available, or export a PNG summary card.
+Choose an exam in **05 Compare**. The page title says whether the candidate differs from the baseline, and how often chance alone gives a gap this big. The grid has one row for each model and one cell for each task. Click a row to make it the baseline. The pane next to the grid lists the tasks that changed, with their traces. **Copy results** makes a PNG scorecard.
 
-![KILN Step 5 Compare swe26 view showing side-by-side candidate and baseline comparison, per-task deltas, and 41 recorded runs](docs/preview-compare.png)
+![KILN Step 5 Compare swe26 view with the verdict as the title, a grid of every model against all six tasks, and the task that the candidate lost](docs/preview-compare.png)
 
 Switch to **SREGym** to inspect 17-problem Kubernetes incident evaluations across `Hotel Reservation`, `Social Network`, and `Astronomy Shop`, with separate **Diagnosis** and **Mitigation** scores, TTL and TTM timings, `svelte` vs `full` deployment profile badges, and ATIF-v1.7 trajectory inspection.
 
@@ -188,6 +203,7 @@ Read the focused guide for your task:
 - [Request and manage RunPod GPU pods](docs/runpod-compute.md) for RunPod REST API v2 setup, pod provisioning, direct SSH, idle shutdown, and termination.
 - [Request and manage Google Colab GPUs and TPUs](docs/colab-compute.md) for standalone Colab compute, model serving, CLI sessions, and idle shutdown.
 - [Run the optional LoRA training pipeline](docs/lora-pipeline.md) for all five training stages on RunPod or Colab.
+- [Record runs and compare exams](docs/runs.md) for the `kiln` command, your own exams, and how KILN judges a gap.
 - [Run the bundled `swe26` benchmark suite](bench/swe26/README.md) to build and evaluate local or hosted coding models across six air-gapped open-source pull requests.
 - [Run the bundled `SREGym` wrapper](bench/sregym/README.md) to evaluate Kubernetes incident diagnosis and mitigation across 17 `sregym-lite` problems on isolated Kind clusters.
 - [Deploy KILN on k3s](docs/k3s.md) for a loopback-only pod reached with `kubectl port-forward`.

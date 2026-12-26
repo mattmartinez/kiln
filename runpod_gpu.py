@@ -2,13 +2,14 @@
 """Pure-stdlib RunPod REST API v2 backend and CLI runner for KILN.
 
 Supports listing/inspecting pods, checking prepaid balance, provisioning GPU pods
-with direct SSH + hard server-side stopAt failsafe, terminating pods, and running
-LoRA training jobs over SSH/SCP with zero third-party Python dependencies.
+with direct SSH + a server-side stopAt time, terminating pods, and running LoRA
+training jobs over SSH/SCP with zero third-party Python dependencies.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import http.client
 import json
 import os
 import pathlib
@@ -83,7 +84,33 @@ RUNPOD_WATERFALL_IDS: tuple[str, ...] = (
     "NVIDIA H100 NVL",
 )
 
+# Pod states in the v2 API. TERMINATED pods are gone and cost nothing.
+ACTIVE_STATES = ("PROVISIONING", "STARTING", "RUNNING")
+STOPPED_STATES = ("EXITED", "ERROR")
+# USD per GB per month. A stopped pod keeps its volume and pays double for it.
+DISK_RUNNING_USD = 0.10
+VOLUME_STOPPED_USD = 0.20
+HOURS_PER_MONTH = 720  # what RunPod's bills come out to
+
 KEY_REDACT_RE = re.compile(r"\brpa_[A-Za-z0-9_-]{8,}\b")
+
+
+def hourly_cost(pod: dict) -> float:
+    """What a pod costs right now, disks included. RunPod reports the compute rate even when the pod is stopped."""
+    volume = float(pod.get("volume_gb") or 0)
+    if pod.get("status") in ACTIVE_STATES:
+        disks = float(pod.get("disk_gb") or 0) + volume
+        return float(pod.get("cost_per_hour") or 0.0) + disks * DISK_RUNNING_USD / HOURS_PER_MONTH
+    if pod.get("status") in STOPPED_STATES:
+        return volume * VOLUME_STOPPED_USD / HOURS_PER_MONTH
+    return 0.0
+
+
+def launch_rate(gpu_id: str, cloud: str, disk_gb: int, volume_gb: int) -> float:
+    """Highest hourly cost a launch can end up with, including its disks. Auto may land on any GPU in its list."""
+    ids = RUNPOD_WATERFALL_IDS if gpu_id == "WATERFALL" else (gpu_id,)
+    price = max(RUNPOD_GPU_BY_ID[i]["community_usd" if cloud == "COMMUNITY" else "secure_usd"] for i in ids)
+    return price + (disk_gb + volume_gb) * DISK_RUNNING_USD / HOURS_PER_MONTH
 
 
 def default_state_dir() -> pathlib.Path:
@@ -189,6 +216,7 @@ def ensure_ssh_keypair(state_dir: pathlib.Path | None = None) -> tuple[pathlib.P
 
 
 def api_call(api_key: str, method: str, path: str, body: dict | None = None, timeout: int = 25) -> tuple[int, dict | str]:
+    """Return (HTTP status, body). Status 0 means no answer arrived, so a change may or may not have happened."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -210,8 +238,9 @@ def api_call(api_key: str, method: str, path: str, body: dict | None = None, tim
             return exc.code, json.loads(raw) if raw.strip() else {}
         except ValueError:
             return exc.code, KEY_REDACT_RE.sub("[redacted]", raw)
-    except urllib.error.URLError as exc:
-        return 0, str(exc.reason)
+    except (OSError, http.client.HTTPException) as exc:
+        # Covers refused and dropped connections, timeouts, and replies cut short.
+        return 0, str(getattr(exc, "reason", None) or exc) or type(exc).__name__
 
 
 def _sanitize_pod(raw: dict) -> dict:
@@ -239,7 +268,7 @@ def _sanitize_pod(raw: dict) -> dict:
         cost_f = None
     mounts = raw.get("mounts") if isinstance(raw.get("mounts"), dict) else {}
     persistent = mounts.get("persistent") if isinstance(mounts.get("persistent"), dict) else {}
-    return {
+    pod = {
         "id": str(raw.get("id") or ""),
         "name": str(raw.get("name") or raw.get("id") or ""),
         "status": str(raw.get("status") or "UNKNOWN"),
@@ -279,6 +308,8 @@ def _sanitize_pod(raw: dict) -> dict:
         "runtime": rt_out,
         "trainable": True,
     }
+    pod["hourly_usd"] = round(hourly_cost(pod), 6) if cost_f is not None or pod["status"] in STOPPED_STATES else None
+    return pod
 
 
 def fetch_account_state(api_key: str) -> dict:
@@ -292,25 +323,28 @@ def fetch_account_state(api_key: str) -> dict:
             detail = resp[:140]
         return {
             "ok": False,
-            "error": f"RunPod API error (HTTP {code})" + (f": {detail}" if detail else ""),
+            "error": (f"RunPod API error (HTTP {code})" if code else "RunPod did not answer") + (f": {detail}" if detail else ""),
             "pods": [],
             "balance_usd": None,
             "billing_mode": None,
         }
     raw_pods = resp.get("pods") if isinstance(resp.get("pods"), list) else []
     pods: list[dict] = []
-    for item in raw_pods[:8]:
-        if not isinstance(item, dict) or not item.get("id"):
+    for item in raw_pods:
+        if not isinstance(item, dict) or not item.get("id") or item.get("status") == "TERMINATED":
             continue
         pid = str(item["id"])
-        dcode, detail = api_call(api_key, "GET", f"/pods/{pid}", timeout=15)
+        # Past the eighth pod, show what the list says instead of making a call for each.
+        dcode, detail = api_call(api_key, "GET", f"/pods/{pid}", timeout=15) if len(pods) < 8 else (0, "")
         if dcode == 200 and isinstance(detail, dict) and detail.get("id"):
             pods.append(_sanitize_pod(detail))
         else:
-            pods.append(_sanitize_pod(item))
+            # The list has no telemetry. Say so, or a failed lookup looks like a busy pod.
+            pods.append({**_sanitize_pod(item), "partial": True})
 
     balance_usd = None
     billing_mode = None
+    balance_error = None
     bcode, bresp = api_call(api_key, "GET", "/billing/balance", timeout=15)
     if bcode == 200 and isinstance(bresp, dict):
         amt = bresp.get("balanceAmount")
@@ -319,12 +353,15 @@ def fetch_account_state(api_key: str) -> dict:
         except (TypeError, ValueError):
             balance_usd = None
         billing_mode = bresp.get("billingMode")
+    if balance_usd is None:
+        balance_error = f"Balance check failed (HTTP {bcode})" if bcode != 200 else "RunPod sent no balance"
 
     return {
         "ok": True,
         "error": None,
         "pods": pods,
         "balance_usd": balance_usd,
+        "balance_error": balance_error,
         "billing_mode": billing_mode,
     }
 
@@ -448,6 +485,42 @@ def _wait_for_pod_ssh(api_key: str, pod_id: str, priv_key: pathlib.Path, max_pol
     raise RuntimeError(f"SSH did not become reachable at {ssh_host}:{ssh_port}")
 
 
+def _pod_ids(api_key: str, name: str | None = None) -> set[str] | None:
+    """Ids of the account's pods, or None when the list can't be read."""
+    code, resp = api_call(api_key, "GET", "/pods", timeout=20)
+    if code != 200 or not isinstance(resp, dict) or not isinstance(resp.get("pods"), list):
+        return None
+    return {str(p["id"]) for p in resp["pods"] if isinstance(p, dict) and p.get("id") and (name is None or p.get("name") == name)}
+
+
+def _find_unanswered_pod(api_key: str, name: str, known: set[str]) -> tuple[bool, str | None]:
+    """After a launch got no answer, look for the pod it may have created. Returns (list was readable, pod id)."""
+    readable = False
+    for _ in range(4):
+        time.sleep(5)
+        ids = _pod_ids(api_key, name)
+        if ids is None:
+            continue
+        readable = True
+        new = sorted(ids - known)
+        if new:
+            return True, new[0]
+    return readable, None
+
+
+def _link_to_run(pod_id: str) -> None:
+    """Book the pod to the run that asked for it. KILN's server and `kiln run` both pass its id in KILN_RUN_ID."""
+    run_id = os.environ.get("KILN_RUN_ID")
+    if not run_id:
+        return
+    import runs
+    try:
+        runs.update(run_id, pod_id=pod_id)
+        print(f"  Linked to run {run_id}", flush=True)
+    except (OSError, ValueError) as exc:
+        print(f"  Could not link this pod to run {run_id}: {exc}", flush=True)
+
+
 def _cmd_request(args: argparse.Namespace) -> int:
     api_key, _ = resolve_api_key()
     if not api_key:
@@ -467,6 +540,10 @@ def _cmd_request(args: argparse.Namespace) -> int:
     pod_name = args.name or time.strftime("kiln-pod-%Y%m%d-%H%M")
     print(f"=== [1/2] Provisioning RunPod GPU pod (cloud={args.cloud}, stopAt={stop_at}) ===", flush=True)
 
+    known = _pod_ids(api_key)
+    if known is None:
+        print("FAILED: RunPod did not list your pods, so KILN did not launch one. Try again.", flush=True)
+        return 1
     pod_id = None
     for attempt in range(1, args.retries + 1):
         for idx, (gid, cloud) in enumerate(targets):
@@ -510,8 +587,21 @@ def _cmd_request(args: argparse.Namespace) -> int:
                 },
             }
             code, resp = api_call(api_key, "POST", "/pods", payload, timeout=45)
+            if code == 0:
+                # No answer is not a refusal. Launching again could rent a second pod.
+                print(f"  No answer to the launch ({resp}). Checking whether a pod was created...", flush=True)
+                readable, found = _find_unanswered_pod(api_key, pod_name, known)
+                if found:
+                    code, resp = 201, {"id": found, "cost": None, "dataCenterId": None}
+                    dcode, detail = api_call(api_key, "GET", f"/pods/{found}", timeout=20)
+                    if dcode == 200 and isinstance(detail, dict):
+                        resp = detail
+                elif not readable:
+                    print("FAILED: RunPod stopped answering during the launch. A pod may exist and be billing. Check your pods before you retry.", flush=True)
+                    return 1
             if code in (200, 201) and isinstance(resp, dict) and resp.get("id"):
                 pod_id = str(resp["id"])
+                _link_to_run(pod_id)
                 print(
                     f"PROVISIONED pod_id={pod_id} | gpu={gid} | cloud={cloud} | cost={resp.get('cost')} | dc={resp.get('dataCenterId')}",
                     flush=True,

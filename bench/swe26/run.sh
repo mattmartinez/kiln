@@ -84,8 +84,19 @@ PROXY_PID=""
 PORT_FILE=""
 PROXY_PORT=""
 DETECTED_CTX=""
+KILN_RUN=""
+FINISHED=0
 
 cleanup() {
+  local rc=$?
+  if [[ -n "$KILN_RUN" ]]; then
+    # When this script is killed, bash gives this trap a 0. Only the last line of the script means the run finished.
+    if [[ "$rc" -eq 0 && "$FINISHED" -eq 0 ]]; then
+      kiln end "$KILN_RUN" --status stopped || true
+    else
+      kiln end "$KILN_RUN" --exit "$rc" || true
+    fi
+  fi
   [[ -n "$PROXY_PID" ]] && kill "$PROXY_PID" 2>/dev/null || true
   [[ -n "$PORT_FILE" ]] && rm -f "$PORT_FILE"
 }
@@ -153,6 +164,26 @@ CTX="${CTX_OVERRIDE:-${DETECTED_CTX:-262144}}"
 [[ "$CTX" =~ ^[0-9]+$ ]] || CTX=262144
 COMPACT_THRESHOLD=$(( CTX * 76 / 100 ))
 SLUG=$(echo "$MODEL_LABEL" | tr '/: ' '---')
+RUN_DIR="$OUT_ROOT/${SLUG}_${RUN_NAME}"
+# The level that is really passed on. Empty means the model's own default.
+[[ "$IS_ANTHROPIC" -eq 1 ]] && THINKING_USED="$THINKING" || THINKING_USED="$THINKING_OPT"
+
+# Record this run for KILN when its `kiln` command is installed. The exam runs the same without it.
+if command -v kiln >/dev/null 2>&1; then
+  KILN_ARGS=(--kind exam --exam swe26 --name "$RUN_NAME" --model "$MODEL_LABEL" --source run.sh --pid $$
+    --results "$RESULTS_FILE" --out-dir "$RUN_DIR"
+    --setting "model_id=${MODEL_ID:-$MODEL_ARG}" --setting "thinking=$THINKING_USED" --setting "context=$CTX"
+    --setting "time_limit_s=$LIMIT" --setting "extra_prompt=${SWE26_EXTRA_PROMPT:-}" --setting "omp_version=$OMP_VER")
+  for T in "${TASKS[@]}"; do KILN_ARGS+=(--task "$T"); done
+  if [[ "$IS_ANTHROPIC" -eq 1 ]]; then
+    KILN_ARGS+=(--engine anthropic)
+  elif [[ -n "$BASE_URL" ]]; then
+    KILN_ARGS+=(--base-url "$BASE_URL")
+  else
+    KILN_ARGS+=(--models-yml "$MODELS_YML")
+  fi
+  KILN_RUN=$(kiln start "${KILN_ARGS[@]}") || KILN_RUN=""
+fi
 
 run_with_timeout() {
   local secs="$1"
@@ -175,7 +206,7 @@ except subprocess.TimeoutExpired:
 }
 
 for TASK in "${TASKS[@]}"; do
-  WORKDIR="$OUT_ROOT/${SLUG}_${RUN_NAME}/${TASK}"
+  WORKDIR="$RUN_DIR/${TASK}"
   [[ -e "$WORKDIR" ]] && { echo "$WORKDIR already exists -- choose a new run name" >&2; exit 1; }
   mkdir -p "$WORKDIR"
 
@@ -251,6 +282,9 @@ EOF
 
   cp -a "$TASKS_ROOT/$TASK/project" "$dir"
   prompt=$(cat "$dir/TASK.md")
+  if [[ -n "${SWE26_EXTRA_PROMPT:-}" ]]; then
+    prompt="${prompt}"$'\n\n'"${SWE26_EXTRA_PROMPT}"
+  fi
 
   echo ""
   echo "=== [${MODEL_LABEL} | ${RUN_NAME}] Running ${TASK} (limit=${LIMIT}s, ctx=${CTX}, os=${OS}) ==="
@@ -339,9 +373,11 @@ SB
   (cd "$dir" && python3 -B .check/check.py) > "$WORKDIR/check.txt" 2>&1
   cat "$WORKDIR/check.txt"
 
+  ROW_THINKING="$THINKING_USED" ROW_CONTEXT="$CTX" ROW_LIMIT="$LIMIT" ROW_EXTRA_PROMPT="${SWE26_EXTRA_PROMPT:-}" \
+  ROW_WORKDIR="$WORKDIR" ROW_KILN_RUN="$KILN_RUN" \
   python3 - "$WORKDIR/stdout.jsonl" "$WORKDIR/check.txt" "$RESULTS_FILE" \
     "$MODEL_LABEL" "$RUN_NAME" "$TASK" "$rc" "$secs" "$IS_ANTHROPIC" <<'PY'
-import json, pathlib, re, sys
+import json, os, pathlib, re, sys, time
 
 jpath, cpath, outpath = map(pathlib.Path, sys.argv[1:4])
 model, run, task, rc, secs, is_api = sys.argv[4], sys.argv[5], sys.argv[6], int(sys.argv[7]), int(sys.argv[8]), int(sys.argv[9])
@@ -392,7 +428,15 @@ row = {
     "out_tokens": out_tok,
     "cost_usd": round(cost, 4) if (is_api or cost > 0) else 0.0,
     "tool_mix": tool_mix,
+    "ended": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    "thinking": os.environ["ROW_THINKING"] or None,
+    "context": int(os.environ["ROW_CONTEXT"]),
+    "time_limit_s": int(os.environ["ROW_LIMIT"]),
+    "extra_prompt": os.environ["ROW_EXTRA_PROMPT"] or None,
+    "workdir": os.environ["ROW_WORKDIR"],
 }
+if os.environ["ROW_KILN_RUN"]:
+    row["kiln_run"] = os.environ["ROW_KILN_RUN"]
 with outpath.open("a", encoding="utf-8") as f:
     f.write(json.dumps(row) + "\n")
 print(f"LOGGED: passed={row['passed']} score={score}/{of} turns={turns} tools={tools} out={out_tok} cost=${row['cost_usd']:.2f}")
@@ -401,3 +445,4 @@ done
 
 echo ""
 echo "=== DONE [${MODEL_LABEL} | ${RUN_NAME}] ==="
+FINISHED=1

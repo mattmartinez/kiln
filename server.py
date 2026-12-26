@@ -17,6 +17,7 @@ import argparse
 import csv
 import datetime
 import glob
+import hashlib
 import http.client
 import http.server
 import json
@@ -30,11 +31,14 @@ import signal
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import traceback
 import urllib.parse
 
 import runpod_gpu
+import runs
 
 HERE = pathlib.Path(__file__).resolve().parent
 DEFAULT_BENCH = pathlib.Path(os.environ.get("KILN_BENCH_DIR", str(pathlib.Path.home() / "bench")))
@@ -64,6 +68,7 @@ STATE_DIR = pathlib.Path(os.environ.get("KILN_STATE_DIR", str(pathlib.Path.home(
 TRAIN_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_TRAIN_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26-train")))
 VAL_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_VAL_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26-val")))
 SWE26_STATE_ROOT = pathlib.Path(os.environ.get("SWE26_OUT_ROOT", str(pathlib.Path.home() / ".local" / "state" / "llm-eval" / "swe26")))
+SWE26_CACHE_DIR = pathlib.Path(os.environ.get("SWE26_CACHE", str(pathlib.Path.home() / ".cache" / "swe26"))).expanduser()
 _env_sregym_repo = os.environ.get("SREGYM_REPO", "").strip()
 SREGYM_REPO = pathlib.Path(_env_sregym_repo).expanduser() if _env_sregym_repo else None
 _env_sregym_out = os.environ.get("SREGYM_OUT_ROOT", "").strip()
@@ -113,8 +118,21 @@ def _sregym_results_paths() -> list[pathlib.Path]:
     return _unique_existing_paths(SREGYM_RESULTS_PATH, BUNDLED_SREGYM / "results.jsonl")
 
 
+SWE26_CORE_TASKS = [
+    "swe26_sympy_cse",
+    "swe26_sympy_polycyclic",
+    "swe26_sympy_heurisch",
+    "swe26_nx_arborescence",
+    "swe26_mypy_narrow_lkv",
+    "swe26_django_annot_transform",
+]
+SWE26_BAD_ROWS = 0  # rows skipped by the last read
+
+
 def _read_swe26_rows() -> list[dict]:
     """Read and deduplicate swe26 JSONL rows across configured and bundled results files."""
+    global SWE26_BAD_ROWS
+    bad = 0
     dedup: dict[tuple[str, str, str], dict] = {}
     for path in _swe26_results_paths():
         try:
@@ -126,18 +144,20 @@ def _read_swe26_rows() -> list[dict]:
                 continue
             try:
                 r = json.loads(ln)
-            except Exception:
+                k = (str(r["model"] or ""), str(r["run"] or ""), str(r["task"] or ""))
+            except (ValueError, KeyError, TypeError):
+                bad += 1  # a half-written line, or a row that names no model, run, or task
                 continue
-            model = str(r.get("model") or "")
-            run = str(r.get("run") or "")
-            task = str(r.get("task") or "")
-            if not task:
+            if not all(k):
+                bad += 1
                 continue
-            k = (model, run, task)
             if k in dedup:
                 del dedup[k]
             dedup[k] = r
+    SWE26_BAD_ROWS = bad
     return list(dedup.values())
+
+
 SFT_JSONL_PATH = pathlib.Path(
     os.environ.get("KILN_SFT_JSONL", str(TRAIN_DIR / "sft_kimi_polyglot.jsonl"))
 ).expanduser()
@@ -277,14 +297,14 @@ def _validate_control(path: str, body: dict) -> None:
     if path in ("/api/train/start", "/api/collect/start", "/api/colab/request", "/api/colab/model", "/api/runpod/request"):
         if body.get("confirm_billing") is not True:
             raise ValueError("Billing confirmation required")
-    if path in ("/api/colab/terminate", "/api/colab/model/stop", "/api/runpod/terminate") and body.get("confirm_terminate") is not True:
+    if path in ("/api/colab/terminate", "/api/colab/model/stop", "/api/runpod/terminate", "/api/runs/stop") and body.get("confirm_terminate") is not True:
         raise ValueError("Termination confirmation required")
     for key in ("session", "endpoint", "run", "label", "thinking", "model", "pod_id", "name"):
         if key in body and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", str(body[key])):
             raise ValueError(f"Invalid {key}")
     if "since" in body:
         time.strptime(body["since"], "%Y-%m-%d")
-    for key in ("auto_stop", "watchdog_enabled", "all", "clear"):
+    for key in ("auto_stop", "watchdog_enabled", "all", "clear", "include_stopped", "allow_low_balance"):
         if key in body and type(body[key]) is not bool:
             raise ValueError(f"Invalid {key}")
     for key, limit in {"retries": 500, "backoff": 300, "workers": 128, "epochs": 100,
@@ -342,8 +362,11 @@ PROCS: dict[str, dict] = {}
 
 # Cached Colab CU & sessions probe (refreshed asynchronously / on-demand every 20s)
 COLAB_CACHE_LOCK = threading.Lock()
+COLAB_CHECK_LOCK = threading.Lock()  # one check at a time; never taken while holding another lock
 COLAB_CACHE: dict = {
-    "ts": 0.0,
+    "ts": 0.0,            # last check, good or not
+    "check_started": 0.0,
+    "read_at": None,      # last good reading; everything below comes from it
     "balance": None,
     "rate_per_hour": 0.0,
     "assignments": [],
@@ -354,6 +377,8 @@ COLAB_CACHE: dict = {
     "idle_timeout_min": 10,
     "watchdog_enabled": True,
     "watchdog_last_action": None,
+    "active_gpu_work": False,
+    "balance_error": None,
     "error": None,
 }
 _SAVED_IDLE = _read_state(IDLE_SETTINGS)
@@ -363,8 +388,12 @@ for _k in ("idle_timeout_min", "watchdog_enabled"):
 
 # Cached RunPod Pods & balance probe (refreshed asynchronously / on-demand every 15s)
 RUNPOD_CACHE_LOCK = threading.Lock()
+RUNPOD_CHECK_LOCK = threading.Lock()
+RUNPOD_TELEMETRY: set[str] = set()  # pods that have reported GPU load at least once
 RUNPOD_CACHE: dict = {
     "ts": 0.0,
+    "check_started": 0.0,
+    "read_at": None,
     "configured": False,
     "key_source": None,
     "balance_usd": None,
@@ -372,6 +401,8 @@ RUNPOD_CACHE: dict = {
     "rate_per_hour_usd": 0.0,
     "pods": [],
     "gpus": runpod_gpu.RUNPOD_GPUS,
+    "disk_prices": {"running_usd": runpod_gpu.DISK_RUNNING_USD, "stopped_usd": runpod_gpu.VOLUME_STOPPED_USD,
+                    "hours": runpod_gpu.HOURS_PER_MONTH},  # USD per GB per month
     "default_image": runpod_gpu.RUNPOD_DEFAULT_IMAGE,
     "ssh_key_ready": False,
     "vm_first_seen": None,
@@ -380,19 +411,21 @@ RUNPOD_CACHE: dict = {
     "watchdog_enabled": bool(_SAVED_IDLE.get("runpod_watchdog_enabled", True)),
     "watchdog_last_action": None,
     "active_gpu_work": False,
+    "balance_error": None,
     "error": None,
 }
 
 # Parsed live G4 / RunPod training metrics
 TRAIN_METRICS_LOCK = threading.Lock()
 LOSS_RE = re.compile(
-    r"ep=(\d+)/(\d+)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_peak=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?"
+    r"ep=(\d+)/(\d+)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+gnorm=([0-9.]+)\s+lr=([0-9.eE+-]+)\s+vram_(?:peak|pk)=([0-9.]+)GB(?:\s+tok_s=(\d+))?\s+elapsed=(\d+)s(?:\s+eta=(\d+)s)?"
 )
 MICRO_RE = re.compile(
     r"MICRO\s+ep=(\d+)/(\d+)\s+micro=(\d+/\d+)\s+step=(\d+)/(\d+)\s+lesson=(\S+)\s+lang=(\S+)\s+tokens=(\d+)\s+tok_s=(\d+)\s+vram=([0-9.]+)/([0-9.]+)GB\s+util=(\d+)\s+temp=(\d+)\s+loss=([0-9.]+)"
 )
 SIMPO_RE = re.compile(
-    r"(SIMPO|DPO)\s+step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+margin=([+-]?[0-9.]+)\s+pref_acc=([0-9.]+)%\s+gnorm=([0-9.]+)\s+vram_peak=([0-9.]+)GB"
+    r"(SIMPO|DPO)\]?\s+(?:ep=\d+/\d+\s+)?step=\s*(\d+)/(\d+)\s+loss=([0-9.]+)\s+margin=([+-]?[0-9.]+)\s+(?:dw=\S+\s+dl=\S+\s+)?"
+    r"(?:pref_)?acc=([0-9.]+)%\s+gnorm=([0-9.]+)(?:\s+lr=\S+)?(?:\s+vram_peak=([0-9.]+)GB)?"
 )
 FETCH_RE = re.compile(
     r"Fetching\s+\d+\s+files:\s*(\d+)%\|[^|]*\|\s*(\d+/\d+)(?:\s*\[[^<\]]*<([^,\]]+))?"
@@ -631,7 +664,7 @@ def _apply_train_line(metrics: dict, line: str) -> None:
         metrics["simpo_margin"] = float(sm.group(5))
         metrics["simpo_pref_acc"] = float(sm.group(6))
         metrics["simpo_gnorm"] = float(sm.group(7))
-        metrics["vram_peak_gb"] = max(metrics["vram_peak_gb"], float(sm.group(8)))
+        metrics["vram_peak_gb"] = max(metrics["vram_peak_gb"], float(sm.group(8) or 0))
     if "G4 FOUNDRY JOB COMPLETE" in s_clean or "RUNPOD FOUNDRY JOB COMPLETE" in s_clean:
         metrics.update({"status": "completed", "phase": "Complete", "phase_eta": None, "progress_pct": 100, "eta_s": 0})
 
@@ -651,6 +684,60 @@ def _train_log_candidates() -> list[tuple[str, pathlib.Path]]:
             seen.add(rp)
             found.append((prov, p))
     return found
+
+
+def _script_train_line(m: dict, line: str) -> None:
+    """Recorded scripts can log sparse numeric samples instead of KILN's SFT lines."""
+    s = re.sub(r"^\[\d{2}:\d{2}:\d{2}\]\s*", "", line.strip())
+    if len(s) > 4096:
+        return
+    if s.startswith("[PHASE "):
+        goal = re.search(r"\bup to (\d{1,9}) steps\b", s)
+        if goal:
+            m.update(total_steps=int(goal[1]), phase="Starting training", phase_detail="",
+                     progress_pct=None, phase_eta=None, capture=None, tok_s=0)
+        elif m["points"] and "download" in s.lower():
+            m.update(phase="Downloading results", phase_detail="", phase_eta=None, progress_pct=None)
+    elif s.startswith(("[CAPTURE]", "[TRAIN]")):
+        memory = re.search(r"\bVRAM=(\d{1,6}(?:\.\d+)?) GB\b", s)
+        if memory:
+            m["vram_peak_gb"] = max(m["vram_peak_gb"], float(memory[1]))
+        if s.startswith("[CAPTURE]"):
+            m.update(phase="Capturing sequences", phase_detail="", progress_pct=None, phase_eta=None)
+    elif cap := re.match(r"^\[(\d{1,9})/(\d{1,9})\].*\btot=(\d+(?:\.\d+)?[KMB]?) tok \((\d{1,12}) tok/s\)", s):
+        done, total = int(cap[1]), int(cap[2])
+        if 0 < done <= total:
+            m.update(phase="Capturing sequences", phase_detail=f"{done}/{total} sequences", phase_eta=None,
+                     capture={"done": done, "total": total, "tokens": cap[3]}, tok_s=int(cap[4]),
+                     progress_pct=round(100 * done / total, 1))
+    elif result := re.fullmatch(r"\[STEP (\d{1,9})( EMA)?\] unseen_tree16=([\d.]+) \(([+-]?[\d.]+%)\) \| swe26_tree16=([\d.]+) \(([+-]?[\d.]+%)\)", s):
+        m["evaluation"] = {"step": int(result[1]), "ema": bool(result[2]), "unseen": result[3],
+                           "unseen_change": result[4], "swe26": result[5], "swe26_change": result[6]}
+    elif s.startswith("{") and "loss" in s and "step" in s:
+        # Accept JSON and the flat, single-quoted numeric dicts printed by Python.
+        try:
+            row = json.loads(s.replace("'", '"'))
+        except (ValueError, RecursionError):
+            return
+
+        def number(key):
+            v = row.get(key)
+            return v if type(v) in (int, float) and abs(v) < 1e30 else None
+
+        step, loss = number("step"), number("loss")
+        if type(step) is not int or step <= 0 or loss is None or step < m["current_step"]:
+            return
+        total = number("total_steps") or m["total_steps"]
+        if type(total) is not int or total < step:
+            total = 0
+        point = dict(step=step, total_steps=total, loss=loss, lr=number("lr"), gnorm=number("gnorm"),
+                     elapsed_s=number("sec"), train_chain=number("train_chain"))
+        if m["points"] and m["points"][-1]["step"] == step:
+            m["points"].pop()
+        m["points"].append(point)
+        m.update(stage="script", phase="Training", phase_detail=f"Step {step}/{total}" if total else f"Step {step}",
+                 phase_eta=None, progress_pct=round(100 * step / total, 1) if total else None,
+                 current_step=step, total_steps=total, last_loss=loss, capture=None)
 
 
 def _parse_external_train_log(provider: str, log_path: pathlib.Path) -> tuple[float, dict] | None:
@@ -682,8 +769,12 @@ def _parse_external_train_log(provider: str, log_path: pathlib.Path) -> tuple[fl
                 log_file=str(log_path),
                 log_source=log_src,
             )
+            if provider == "script":  # the defaults describe KILN's own Qwen4 runs
+                parsed.update(vram_total_gb=None, ram_ple_gb=0.0)
             for ln in run_lines:
                 _apply_train_line(parsed, ln)
+                if provider == "script":
+                    _script_train_line(parsed, ln)
             tail_lines = run_lines[-15:]
             complete = any(
                 ("G4 FOUNDRY JOB COMPLETE" in ln or "RUNPOD FOUNDRY JOB COMPLETE" in ln)
@@ -731,6 +822,39 @@ def _parse_external_train_log(provider: str, log_path: pathlib.Path) -> tuple[fl
     return st.st_mtime, parsed
 
 
+def _eta_from_points(points: list[dict]) -> int | None:
+    """Seconds left at the pace logged so far, for a script that prints no estimate of its own."""
+    timed = [p for p in points if p.get("elapsed_s") is not None and p.get("step") is not None and p.get("total_steps")]
+    if len(timed) < 2 or timed[-1]["step"] <= timed[0]["step"]:
+        return None
+    first, last = timed[0], timed[-1]
+    if last["elapsed_s"] <= first["elapsed_s"] or last["step"] >= last["total_steps"]:
+        return None
+    pace = (last["elapsed_s"] - first["elapsed_s"]) / (last["step"] - first["step"])
+    return max(0, int(pace * (last["total_steps"] - last["step"])))
+
+
+def _run_training(rec: dict) -> tuple[float, dict] | None:
+    """Training metrics from a recorded run's log. How the run ended comes from the record, not from the log."""
+    res = _parse_external_train_log("script", pathlib.Path(rec["log"])) if rec["log"] else None
+    if res is None:
+        return None
+    m = res[1]
+    m.update(status={"running": "running", "done": "completed", "failed": "error"}.get(rec["status"], "stopped"),
+             run_id=rec["id"], run_title=rec["name"], base_model=m["base_model"] or rec["model"],
+             started_at=runs.epoch(rec["started"]), log_source=f"run:{rec['id']}", engine_name=rec["engine"].get("name"))
+    ended = runs.epoch(rec["ended"])
+    if ended and m["started_at"]:
+        m["run_elapsed_s"] = max(0, ended - m["started_at"])
+    if rec["pod_id"]:
+        m.update(provider="runpod", pod_id=rec["pod_id"])
+    if rec["status"] == "running":
+        m["phase"] = "Starting" if m["phase"] == "Idle" else m["phase"]
+        if m["eta_s"] is None and m["phase"] != "Downloading results":
+            m["eta_s"] = _eta_from_points(m["points"])
+    return res
+
+
 def _read_train_state() -> dict:
     """Return live training metrics from managed process or active/recent external Colab/RunPod logs."""
     with PROCS_LOCK:
@@ -750,6 +874,9 @@ def _read_train_state() -> dict:
         res = _parse_external_train_log(prov, path)
         if res is not None:
             ext_items.append(res)
+    # KILN's own runs are in the logs above already.
+    recorded = [r for r in runs.load_all() if r["kind"] == "train" and r["source"] != "kiln"]
+    ext_items += filter(None, map(_run_training, recorded[:3]))
 
     with TRAIN_METRICS_LOCK:
         mem = dict(TRAIN_METRICS)
@@ -791,122 +918,197 @@ def _proc_running(cmd_substr: str) -> list[dict]:
     return out
 
 
-def _refresh_colab_cache(force: bool = False) -> dict:
-    with COLAB_CACHE_LOCK:
-        now = time.time()
-        if not force and (now - COLAB_CACHE["ts"]) < 20.0:
-            cached = dict(COLAB_CACHE)
-            if cached.get("vm_first_seen"):
-                cached["uptime_s"] = int(now - cached["vm_first_seen"])
-            if cached.get("idle_since") and cached["watchdog_enabled"]:
-                cached["idle_remaining_s"] = max(0, int(cached["idle_timeout_min"] * 60 - (now - cached["idle_since"])))
-            else:
-                cached["idle_remaining_s"] = None
-            return cached
-    balance = None
-    rate = 0.0
-    assignments = []
-    sessions = []
-    err = None
-    try:
-        if COLAB_PY.exists() and (COLABLLM_SCRIPTS / "colab_ccu.py").exists():
-            r = subprocess.run([str(COLAB_PY), str(COLABLLM_SCRIPTS / "colab_ccu.py")], capture_output=True, text=True, timeout=12)
-            for ln in r.stdout.splitlines():
-                if ln.startswith("CCU "):
-                    d = json.loads(ln[4:])
-                    balance = d.get("balance")
-                    rate = float(d.get("rate_per_hour") or 0.0)
-        elif COLAB_BIN.exists():
-            r = subprocess.run([str(COLAB_BIN), "usage"], capture_output=True, text=True, timeout=12)
-            m = re.search(r"Current balance:\s*([0-9.]+)", r.stdout)
-            if m:
-                balance = float(m.group(1))
-            m2 = re.search(r"Usage rate:\s*([0-9.]+)", r.stdout)
-            if m2:
-                rate = float(m2.group(1))
-    except Exception as e:
-        err = str(e)
+IDLE_BLIND_S = 60  # the most idle time one gap between readings can add
 
-    try:
-        if COLAB_PY.exists():
-            probe_code = (
-                "import json\n"
-                "from colab_cli.common import state\n"
-                "out = []\n"
-                "for a in state.client.list_assignments():\n"
-                "    acc = getattr(getattr(a, 'accelerator', None), 'value', '?')\n"
-                "    shp = getattr(getattr(a, 'machine_shape', None), 'name', '?')\n"
-                "    out.append(dict(acc=acc, shape=shp, endpoint=a.endpoint))\n"
-                "print('LIVE_ASSIGN ' + json.dumps(out))\n"
-            )
-            r = subprocess.run([str(COLAB_PY), "-c", probe_code], capture_output=True, text=True, timeout=15)
-            data = next(ln.removeprefix("LIVE_ASSIGN ") for ln in r.stdout.splitlines() if ln.startswith("LIVE_ASSIGN "))
-            for a in json.loads(data):
-                shape = "hm" if "HIGH" in a["shape"] else "st"
-                sessions.append({"device": f"{a['acc']}:{shape}", "endpoint": a["endpoint"]})
-                assignments.append(f"{a['acc']} ({a['shape']}) · {a['endpoint']}")
-        elif COLAB_BIN.exists():
-            r = subprocess.run([str(COLAB_BIN), "sessions"], capture_output=True, text=True, timeout=12)
-            for ln in r.stdout.splitlines():
-                s = ln.strip()
-                if not s or s.startswith("[colab]") or s.startswith("Name") or s.startswith("---"):
-                    continue
-                if "m-s-" in s or "gpu" in s.lower() or "tpu" in s.lower() or "g4" in s.lower() or "a100" in s.lower():
-                    assignments.append(s)
-    except (OSError, ValueError, subprocess.SubprocessError, StopIteration):
-        err = "Unable to list Colab sessions"
 
-    # Parse latest hardware box probe line from colab-vm.log or g4-train.log
-    box_info = None
-    for lf in (LOGS_DIR / "g4-train.log", LOGS_DIR / "colab-vm.log"):
-        if lf.exists():
-            try:
-                for ln in reversed(lf.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]):
-                    if "[restore] box:" in ln:
-                        box_info = ln.split("[restore] box:", 1)[1].strip()
-                        break
-            except Exception:
-                pass
-        if box_info:
-            break
+def _idle_since(prev: float | None, busy: bool | None, now: float, read_at: float | None) -> float | None:
+    """Move the idle clock after a check. `busy` is None when the check couldn't tell.
 
-    with PROCS_LOCK:
-        active_gpu_work = any(
-            (PROCS.get(k) and PROCS[k]["proc"].poll() is None)
-            for k in ("g4_train", "colab_vm")
+    A failed check used to restart the clock, so a flaky provider kept an idle GPU alive. Now the clock
+    holds its place. A long gap adds at most IDLE_BLIND_S, because nobody saw what the GPU did meanwhile.
+    """
+    if busy:
+        return None
+    if busy is None:
+        return prev
+    if prev is None:
+        return now
+    return prev + max(0.0, now - (read_at or now) - IDLE_BLIND_S)
+
+
+def _idle_view(cache: dict, now: float) -> dict:
+    """Copy a provider cache and add the uptime and the idle countdown."""
+    out = dict(cache)
+    first, idle = out.get("vm_first_seen"), out.get("idle_since")
+    seen = min(now, (out.get("read_at") or now) + IDLE_BLIND_S)
+    out["uptime_s"] = int(now - first) if first else 0
+    out["idle_s"] = max(0, int(seen - idle)) if idle else 0
+    out["idle_remaining_s"] = (max(0, int(out["idle_timeout_min"] * 60 - out["idle_s"]))
+                               if idle and out["watchdog_enabled"] else None)
+    return out
+
+
+def _idle_limit_reached(st: dict) -> bool:
+    """True when a fresh reading shows the GPU idle past its limit. Never true on a failed check."""
+    return bool(not st.get("error") and st.get("watchdog_enabled") and st.get("active_gpu_work") is False
+                and st.get("idle_remaining_s") is not None and st["idle_remaining_s"] <= 0)
+
+
+def _read_colab_balance() -> tuple[float | None, float]:
+    """Return (compute units left, units per hour). Raises when a tool is installed but gives no answer."""
+    if COLAB_PY.exists() and (COLABLLM_SCRIPTS / "colab_ccu.py").exists():
+        r = subprocess.run([str(COLAB_PY), str(COLABLLM_SCRIPTS / "colab_ccu.py")], capture_output=True, text=True, timeout=12)
+        d = json.loads(next(ln[4:] for ln in r.stdout.splitlines() if ln.startswith("CCU ")))
+        return d.get("balance"), float(d.get("rate_per_hour") or 0.0)
+    if COLAB_BIN.exists():
+        r = subprocess.run([str(COLAB_BIN), "usage"], capture_output=True, text=True, timeout=12)
+        m = re.search(r"Current balance:\s*([0-9.]+)", r.stdout)
+        if not m:
+            raise ValueError("no balance in colab usage")
+        m2 = re.search(r"Usage rate:\s*([0-9.]+)", r.stdout)
+        return float(m.group(1)), float(m2.group(1)) if m2 else 0.0
+    return None, 0.0
+
+
+def _read_colab_sessions() -> tuple[list[str], list[dict]]:
+    """Return (assignment labels, sessions). Raises when the list can't be read."""
+    assignments: list[str] = []
+    sessions: list[dict] = []
+    if COLAB_PY.exists():
+        probe_code = (
+            "import json\n"
+            "from colab_cli.common import state\n"
+            "names = {}\n"
+            "try:\n"
+            "    for name, s in state.store.list().items(): names.setdefault(s.endpoint, []).append(name)\n"
+            "except Exception as e: print(f'NO_NAMES {type(e).__name__}: {e}')\n"
+            "out = []\n"
+            "for a in state.client.list_assignments():\n"
+            "    acc = getattr(getattr(a, 'accelerator', None), 'value', '?')\n"
+            "    shp = getattr(getattr(a, 'machine_shape', None), 'name', '?')\n"
+            "    out.append(dict(acc=acc, shape=shp, endpoint=a.endpoint, names=names.get(a.endpoint, [])))\n"
+            "print('LIVE_ASSIGN ' + json.dumps(out))\n"
         )
-    if not active_gpu_work:
-        tr = _read_train_state()
-        active_gpu_work = tr.get("status") == "running" and tr.get("provider") != "runpod"
+        r = subprocess.run([str(COLAB_PY), "-c", probe_code], capture_output=True, text=True, timeout=15)
+        for ln in r.stdout.splitlines():
+            if ln.startswith("NO_NAMES "):
+                print(f"[colab] could not read session names: {ln.removeprefix('NO_NAMES ')}", flush=True)
+        data = next(ln.removeprefix("LIVE_ASSIGN ") for ln in r.stdout.splitlines() if ln.startswith("LIVE_ASSIGN "))
+        for a in json.loads(data):
+            shape = "hm" if "HIGH" in a["shape"] else "st"
+            sessions.append({"device": f"{a['acc']}:{shape}", "endpoint": a["endpoint"], "names": a["names"]})
+            assignments.append(f"{a['acc']} ({a['shape']}) · {a['endpoint']}")
+    elif COLAB_BIN.exists():
+        r = subprocess.run([str(COLAB_BIN), "sessions"], capture_output=True, text=True, timeout=12)
+        r.check_returncode()  # a failed command prints no sessions, which is not the same as having none
+        for ln in r.stdout.splitlines():
+            s = ln.strip()
+            if not s or s.startswith("[colab]") or s.startswith("Name") or s.startswith("---"):
+                continue
+            if "m-s-" in s or "gpu" in s.lower() or "tpu" in s.lower() or "g4" in s.lower() or "a100" in s.lower():
+                assignments.append(s)
+    return assignments, sessions
 
-    now_ts = time.time()
-    with COLAB_CACHE_LOCK:
-        prev_first = COLAB_CACHE.get("vm_first_seen")
-        prev_idle = COLAB_CACHE.get("idle_since")
-        if assignments:
-            vm_first = prev_first or now_ts
-            idle_since = None if active_gpu_work else (prev_idle or now_ts)
-        else:
-            vm_first = None
-            idle_since = None
-        COLAB_CACHE.update({
-            "ts": now_ts,
-            "balance": balance,
-            "rate_per_hour": rate,
-            "assignments": assignments,
-            "sessions": sessions,
-            "box_info": box_info if assignments else None,
-            "vm_first_seen": vm_first,
-            "idle_since": idle_since,
-            "error": err,
-            "active_gpu_work": active_gpu_work,
-        })
-        out = dict(COLAB_CACHE)
-        out["uptime_s"] = int(now_ts - vm_first) if vm_first else 0
-        out["idle_s"] = int(now_ts - idle_since) if idle_since else 0
-        out["idle_remaining_s"] = max(0, int(out["idle_timeout_min"] * 60 - out["idle_s"])) if (idle_since and out["watchdog_enabled"]) else None
-        out["active_gpu_work"] = active_gpu_work
-        return out
+
+RUN_QUIET_S = 3600.0  # a run that has written nothing for this long stops holding its VM, so a hung job can't bill forever
+
+
+def _colab_holders(sessions: list[dict]) -> dict[str, dict]:
+    """The live run on each VM, by endpoint. A run's command tells which VM it is on: by endpoint, or the way the `colab` command does.
+
+    Of several runs on one VM, the one that wrote last counts, so a hung run can't hide a working one."""
+    live = [r for r in runs.load_all() if r["status"] == "running" and r["kind"] != "pod" and r["command"]]
+    held = {}
+    for s in sessions:
+        ways = [rf"(?<![\w-]){re.escape(s['endpoint'])}(?![\w-])"]
+        ways += [rf"(?<!\S)(?:-s ?|--session[ =])'?{re.escape(n)}(?![\w.-])" for n in s.get("names") or []]
+        if len(sessions) == 1:
+            ways.append(r"(?<![\w-])colab [a-z]")  # with no session named, `colab` takes the only VM
+        on_it = [r for r in live if any(re.search(w, r["command"]) for w in ways)]
+        if on_it:
+            held[s["endpoint"]] = max(on_it, key=runs.last_write)
+    return held
+
+
+def _refresh_colab_cache(force: bool = False) -> dict:
+    """Check Colab. A failed check keeps the last reading and sets `error`; a failed balance sets only `balance_error`."""
+    asked = time.time()
+    with COLAB_CHECK_LOCK:
+        now = time.time()
+        with COLAB_CACHE_LOCK:
+            # A check that started after this call was made already answers it.
+            if COLAB_CACHE["check_started"] > asked or (not force and now - COLAB_CACHE["ts"] < 20.0):
+                return _idle_view(COLAB_CACHE, now)
+            last = dict(COLAB_CACHE)
+        err = balance_err = None
+        balance, rate = last["balance"], last["rate_per_hour"]
+        try:
+            balance, rate = _read_colab_balance()
+        except (OSError, ValueError, StopIteration, subprocess.SubprocessError) as exc:
+            balance_err = "Could not read the Colab balance"
+            print(f"[colab] balance check failed: {type(exc).__name__}: {exc}", flush=True)
+        assignments, sessions = last["assignments"], last["sessions"]
+        try:
+            assignments, sessions = _read_colab_sessions()
+        except (OSError, ValueError, KeyError, TypeError, StopIteration, subprocess.SubprocessError) as exc:
+            err = "Unable to list Colab sessions"
+            print(f"[colab] session check failed: {type(exc).__name__}: {exc}", flush=True)
+        if not assignments:
+            rate = 0.0
+
+        # Parse latest hardware box probe line from colab-vm.log or g4-train.log
+        box_info = None
+        for lf in (LOGS_DIR / "g4-train.log", LOGS_DIR / "colab-vm.log"):
+            if lf.exists():
+                try:
+                    for ln in reversed(lf.read_text(encoding="utf-8", errors="replace").splitlines()[-80:]):
+                        if "[restore] box:" in ln:
+                            box_info = ln.split("[restore] box:", 1)[1].strip()
+                            break
+                except Exception:
+                    pass
+            if box_info:
+                break
+
+        with PROCS_LOCK:
+            busy = any((PROCS.get(k) and PROCS[k]["proc"].poll() is None) for k in ("g4_train", "colab_vm"))
+        if not busy:
+            tr = _read_train_state()
+            busy = tr.get("status") == "running" and tr.get("provider") != "runpod"
+        why = "KILN job" if busy else "nothing running"
+        held = _colab_holders(sessions)
+        sessions = [{**s, "run_id": held[s["endpoint"]]["id"] if s["endpoint"] in held else None} for s in sessions]
+        for run in held.values():
+            quiet = time.time() - runs.last_write(run)
+            why = f"run {run['id']}" + (f" has written nothing for {quiet / 60:.0f} min" if quiet >= RUN_QUIET_S else "")
+            if quiet < RUN_QUIET_S:
+                busy = True
+                break
+        if assignments and (busy != last["active_gpu_work"] or not last["assignments"]):
+            print(f"[colab] VM {'in use' if busy else 'idle'}: {why}", flush=True)
+
+        done = time.time()
+        with COLAB_CACHE_LOCK:
+            c = COLAB_CACHE
+            if err:
+                c["idle_since"] = _idle_since(c["idle_since"], True if busy else None, done, c["read_at"])
+            else:
+                c["idle_since"] = _idle_since(c["idle_since"], busy, done, c["read_at"]) if assignments else None
+                c["vm_first_seen"] = (c["vm_first_seen"] or done) if assignments else None
+                c["read_at"] = done
+            c.update({
+                "ts": done,
+                "check_started": now,
+                "balance": balance,
+                "balance_error": balance_err,
+                "rate_per_hour": rate,
+                "assignments": assignments,
+                "sessions": sessions,
+                "box_info": box_info if assignments else None,
+                "error": err,
+                "active_gpu_work": busy,
+            })
+            return _idle_view(c, done)
 
 
 def _terminate_all_colab_vms() -> str:
@@ -927,172 +1129,1148 @@ def _terminate_all_colab_vms() -> str:
 
 
 def _colab_idle_watchdog_loop() -> None:
-    """Auto-release active Colab VMs after `idle_timeout_min` (default 10m) of zero training activity."""
+    """Keep the Colab reading fresh, and release VMs that stay idle past `idle_timeout_min`."""
     while True:
         time.sleep(20)
         try:
             st = _refresh_colab_cache(force=False)
-            if not st.get("assignments") or not st.get("watchdog_enabled"):
+            if not st.get("assignments") or not _idle_limit_reached(st) or _compute_state()["busy"]:
                 continue
-            rem = st.get("idle_remaining_s")
-            if rem is not None and rem <= 0:
-                if _compute_state()["busy"]:
-                    continue
-                msg = f"Auto-released idle Colab GPU after {st['idle_timeout_min']}m inactivity at {time.strftime('%H:%M:%S')}"
-                print(f"[watchdog] {msg}", flush=True)
-                _terminate_all_colab_vms()
-                with COLAB_CACHE_LOCK:
-                    COLAB_CACHE["watchdog_last_action"] = msg
-                _refresh_colab_cache(force=True)
+            msg = f"Auto-released idle Colab GPU after {st['idle_timeout_min']}m inactivity at {time.strftime('%H:%M:%S')}"
+            print(f"[watchdog] {msg}", flush=True)
+            _terminate_all_colab_vms()
+            with COLAB_CACHE_LOCK:
+                COLAB_CACHE["watchdog_last_action"] = msg
+            _refresh_colab_cache(force=True)
         except Exception as e:
-            print(f"[watchdog] err: {e}", flush=True)
+            print(f"[watchdog] err: {type(e).__name__}: {e}", flush=True)
+
+
+def _forget_runpod_reading() -> None:
+    """Drop the last reading. Another key can mean another account."""
+    RUNPOD_TELEMETRY.clear()
+    with RUNPOD_CACHE_LOCK:
+        RUNPOD_CACHE.update({
+            "ts": time.time(), "read_at": None, "configured": False, "key_source": None, "balance_usd": None,
+            "balance_error": None, "billing_mode": None, "rate_per_hour_usd": 0.0, "pods": [],
+            "vm_first_seen": None, "idle_since": None, "active_gpu_work": False, "error": None,
+        })
+
+
+def _runpod_busy(pods: list[dict], fresh: bool) -> bool | None:
+    """True when something is using the pods, False when they sit idle, None when this check can't tell."""
+    with PROCS_LOCK:
+        if any((PROCS.get(k) and PROCS[k]["proc"].poll() is None) for k in ("runpod_train", "runpod_vm")):
+            return True
+    tr = _read_train_state()
+    if tr.get("status") == "running" and tr.get("provider") == "runpod":
+        return True
+    live = [p for p in pods if p.get("status") in runpod_gpu.ACTIVE_STATES]
+    held = {r["pod_id"] for r in runs.load_all() if r["status"] == "running" and r["kind"] != "pod"}
+    if any(p.get("id") in held for p in live):
+        return True  # its GPU can sit at 0% while the run downloads a model or uploads data
+    for p in live:
+        host = (p.get("ssh_direct") or {}).get("host") or ""
+        if (p.get("id") and _proc_running(p["id"])) or (host and _proc_running(host)):
+            return True
+    if not fresh:
+        return None
+    unknown = False
+    for p in live:
+        load = p.get("runtime")
+        if load is not None:
+            RUNPOD_TELEMETRY.add(p["id"])
+            if (load.get("gpu_util") or 0) >= 10:
+                return True
+        elif p.get("partial") or p["id"] in RUNPOD_TELEMETRY:
+            unknown = True  # it reported load before, so this is a gap in the data and not a pod starting up
+        else:
+            return True
+        if p.get("status") != "RUNNING":
+            return True
+    return None if unknown else False
 
 
 def _refresh_runpod_cache(force: bool = False) -> dict:
-    api_key, key_source = runpod_gpu.resolve_api_key(STATE_DIR)
-    ssh_ready = runpod_gpu.find_ssh_keypair(STATE_DIR) is not None
-    now = time.time()
-    with RUNPOD_CACHE_LOCK:
+    """Check RunPod. A failed check keeps the last reading and sets `error`; a failed balance sets only `balance_error`."""
+    asked = time.time()
+    with RUNPOD_CHECK_LOCK:
+        api_key, key_source = runpod_gpu.resolve_api_key(STATE_DIR)
+        ssh_ready = runpod_gpu.find_ssh_keypair(STATE_DIR) is not None
         if not api_key:
-            RUNPOD_CACHE.update({
-                "ts": now,
-                "configured": False,
-                "key_source": None,
-                "balance_usd": None,
-                "billing_mode": None,
-                "rate_per_hour_usd": 0.0,
-                "pods": [],
-                "ssh_key_ready": ssh_ready,
-                "vm_first_seen": None,
-                "idle_since": None,
-                "active_gpu_work": False,
-                "error": None,
-            })
-            out = dict(RUNPOD_CACHE)
-            out["uptime_s"] = 0
-            out["idle_s"] = 0
-            out["idle_remaining_s"] = None
-            return out
-        if not force and (now - RUNPOD_CACHE["ts"]) < 15.0 and RUNPOD_CACHE["configured"]:
-            cached = dict(RUNPOD_CACHE)
-            cached["pods"] = list(RUNPOD_CACHE.get("pods") or [])
-            cached["ssh_key_ready"] = ssh_ready
-            if cached.get("vm_first_seen"):
-                cached["uptime_s"] = int(now - cached["vm_first_seen"])
-            else:
-                cached["uptime_s"] = 0
-            if cached.get("idle_since") and cached["watchdog_enabled"]:
-                cached["idle_s"] = int(now - cached["idle_since"])
-                cached["idle_remaining_s"] = max(0, int(cached["idle_timeout_min"] * 60 - cached["idle_s"]))
-            else:
-                cached["idle_s"] = 0
-                cached["idle_remaining_s"] = None
-            return cached
+            _forget_runpod_reading()
+        now = time.time()
+        with RUNPOD_CACHE_LOCK:
+            RUNPOD_CACHE["ssh_key_ready"] = ssh_ready
+            if not api_key or RUNPOD_CACHE["check_started"] > asked or (
+                    not force and RUNPOD_CACHE["configured"] and now - RUNPOD_CACHE["ts"] < 15.0):
+                return _idle_view(RUNPOD_CACHE, now)
+            last_pods = list(RUNPOD_CACHE["pods"])
+        try:
+            res = runpod_gpu.fetch_account_state(api_key)
+        except Exception as exc:  # an unexpected reply shape must not look like an empty account
+            res = {"ok": False, "error": f"RunPod check failed ({type(exc).__name__})"}
+        ok = bool(res["ok"])
+        if not ok:
+            print(f"[runpod] check failed: {res['error']}", flush=True)
+        elif res.get("balance_error"):
+            print(f"[runpod] {res['balance_error']}", flush=True)
+        pods = res["pods"] if ok else last_pods
+        busy = _runpod_busy(pods, fresh=ok)
+        running = any(p.get("status") == "RUNNING" for p in pods)
+        live = any(p.get("status") in runpod_gpu.ACTIVE_STATES for p in pods)
 
-    res = runpod_gpu.fetch_account_state(api_key)
-    pods = res["pods"]
-    active_pods = [p for p in pods if p.get("status") in ("RUNNING", "STARTING", "CREATED")]
-    running_pods = [p for p in pods if p.get("status") == "RUNNING"]
-    rate_usd = round(sum(float(p.get("cost_per_hour") or 0.0) for p in active_pods), 4)
+        done = time.time()
+        with RUNPOD_CACHE_LOCK:
+            c = RUNPOD_CACHE
+            c.update({"ts": done, "check_started": now, "configured": True, "key_source": key_source, "error": res["error"]})
+            if ok:
+                c["idle_since"] = _idle_since(c["idle_since"], busy, done, c["read_at"]) if running else None
+                c["vm_first_seen"] = (c["vm_first_seen"] or done) if live else None
+                c["pods"] = pods
+                c["rate_per_hour_usd"] = round(sum(runpod_gpu.hourly_cost(p) for p in pods), 4)
+                c["balance_error"] = res.get("balance_error")
+                if res["balance_usd"] is not None:
+                    c["balance_usd"] = res["balance_usd"]
+                c["billing_mode"] = res["billing_mode"] or c["billing_mode"]
+                if busy is not None:
+                    c["read_at"] = done
+            else:
+                c["idle_since"] = _idle_since(c["idle_since"], True if busy else None, done, c["read_at"])
+            c["active_gpu_work"] = busy
+            view = _idle_view(c, done)
+        if ok:
+            try:
+                _record_pods(pods, done)
+            except (OSError, ValueError) as exc:
+                print(f"[runs] could not record pod cost: {type(exc).__name__}: {exc}", flush=True)
+        return view
 
-    # 4-layer safety guard: never treat a booting, training, SSH-attached, or GPU-busy RunPod pod as idle.
+
+def _record_pods(pods: list[dict], now: float) -> None:
+    """Add each pod's cost since the last check to the run that holds it. A pod no run holds gets a record of its own.
+
+    Every hour of a pod lands in one record, so a pod left behind by a finished run shows up by itself.
+    """
+    now = float(int(now))  # records keep whole seconds
+    known = [r for r in runs.load_all() if r["pod_id"]]
     with PROCS_LOCK:
-        active_gpu_work = any(
-            (PROCS.get(k) and PROCS[k]["proc"].poll() is None)
-            for k in ("runpod_train", "runpod_vm")
-        )
-    if not active_gpu_work:
-        tr = _read_train_state()
-        if tr.get("status") == "running" and tr.get("provider") == "runpod":
-            active_gpu_work = True
-    if not active_gpu_work and active_pods:
-        for p in active_pods:
-            rt = p.get("runtime")
-            if p.get("status") != "RUNNING" or rt is None:
-                active_gpu_work = True
-                break
-            if (rt.get("gpu_util") or 0) >= 10:
-                active_gpu_work = True
-                break
-            pid = p.get("id") or ""
-            direct = p.get("ssh_direct") or {}
-            host = direct.get("host") or ""
-            if (pid and _proc_running(pid)) or (host and _proc_running(host)):
-                active_gpu_work = True
-                break
+        renting = bool(PROCS.get("runpod_vm") and PROCS["runpod_vm"]["proc"].poll() is None)
+    for p in pods:
+        pid = p["id"]
+        mine = [r for r in known if r["pod_id"] == pid]
+        live = [r for r in mine if r["status"] == "running"]
+        holder = next((r for r in live if r["kind"] != "pod"), None)
+        own = next((r for r in live if r["kind"] == "pod"), None)
+        counted = max((runs.epoch(r["pod_counted_until"]) or 0.0 for r in mine), default=0.0)
+        if not counted:
+            # First sight. A stopped pod's running time is unknown, so its cost counts from here.
+            born = runs.epoch(p.get("created_at")) if p.get("status") in runpod_gpu.ACTIVE_STATES else None
+            counted = min(born or now, now)
+        if holder and own:
+            runs.finish(own["id"], None, status="done", ended=runs.iso(counted))
+        if not holder and not own:
+            if renting:
+                continue  # the request may still link this pod to a run; nothing is lost, the cost counts from its creation
+            own = runs.create(kind="pod", name=p.get("name") or pid, source="kiln", pod_id=pid, started=runs.iso(counted),
+                              settings={"gpu": p.get("gpu_short"), "cloud": p.get("cloud"), "volume_gb": p.get("volume_gb")})
+            print(f"[runs] pod {pid} belongs to no run, recording it as {own['id']}", flush=True)
+        cost = runpod_gpu.hourly_cost(p) * max(0.0, now - counted) / 3600
+        runs.update((holder or own)["id"], lambda r: {"pod_cost_usd": round((r["pod_cost_usd"] or 0.0) + cost, 6), "pod_counted_until": runs.iso(now)})
+    here = {p["id"] for p in pods}
+    for r in known:
+        if r["kind"] == "pod" and r["status"] == "running" and r["pod_id"] not in here:
+            runs.finish(r["id"], None, status="done", ended=r["pod_counted_until"])
 
-    now_ts = time.time()
-    with RUNPOD_CACHE_LOCK:
-        prev_first = RUNPOD_CACHE.get("vm_first_seen")
-        prev_idle = RUNPOD_CACHE.get("idle_since")
-        if active_pods:
-            vm_first = prev_first or now_ts
-            idle_since = None if (active_gpu_work or not running_pods) else (prev_idle or now_ts)
-        else:
-            vm_first = None
-            idle_since = None
-        RUNPOD_CACHE.update({
-            "ts": now_ts,
-            "configured": True,
-            "key_source": key_source,
-            "balance_usd": res["balance_usd"],
-            "billing_mode": res["billing_mode"],
-            "rate_per_hour_usd": rate_usd,
-            "pods": pods,
-            "ssh_key_ready": ssh_ready,
-            "vm_first_seen": vm_first,
-            "idle_since": idle_since,
-            "active_gpu_work": active_gpu_work,
-            "error": res["error"],
-        })
-        out = dict(RUNPOD_CACHE)
-        out["pods"] = list(pods)
-        out["uptime_s"] = int(now_ts - vm_first) if vm_first else 0
-        out["idle_s"] = int(now_ts - idle_since) if idle_since else 0
-        out["idle_remaining_s"] = (
-            max(0, int(out["idle_timeout_min"] * 60 - out["idle_s"]))
-            if (idle_since and out["watchdog_enabled"])
-            else None
-        )
-        return out
+
+def _runpod_shortfall(body: dict, rp: dict) -> str | None:
+    """Say why the balance can't carry this launch to its stop time. None means it can."""
+    if rp.get("billing_mode") not in (None, "PREPAID"):
+        return None
+    balance = rp.get("balance_usd")
+    if balance is None:
+        return "KILN could not read the RunPod balance, so it can't tell whether the money lasts until the stop time."
+    hours = float(body.get("stop_after_hours") or 4.0)
+    rate = float(rp.get("rate_per_hour_usd") or 0.0) + runpod_gpu.launch_rate(
+        str(body.get("gpu_id") or "WATERFALL"), str(body.get("cloud") or "SECURE"),
+        int(body.get("disk_gb") or 50), int(body.get("volume_gb") or 140))
+    if balance >= rate * hours:
+        return None
+    lasts = int(60 * balance / rate)
+    return (f"The ${balance:.2f} balance lasts about {lasts // 60} h {lasts % 60:02d} min at ${rate:.2f} an hour. "
+            f"This launch needs ${rate * hours:.2f} to reach its {hours:g} h stop time. "
+            "At a $0 balance RunPod deletes the pod and the files on it.")
 
 
 def _runpod_idle_watchdog_loop() -> None:
-    """Auto-terminate truly idle RunPod pods after `idle_timeout_min` of zero GPU/training/SSH activity."""
+    """Keep the RunPod reading fresh, and delete running pods that stay idle past `idle_timeout_min`."""
     while True:
-        time.sleep(20)
+        time.sleep(15)
         try:
-            st = _refresh_runpod_cache(force=False)
-            if not st.get("configured") or not st.get("watchdog_enabled") or st.get("active_gpu_work"):
+            # Look twice: the second check is live and decides.
+            if not _idle_limit_reached(_refresh_runpod_cache(force=False)):
                 continue
-            running_pods = [p for p in (st.get("pods") or []) if p.get("status") == "RUNNING"]
-            if not running_pods:
+            fresh = _refresh_runpod_cache(force=True)
+            api_key, _ = runpod_gpu.resolve_api_key(STATE_DIR)
+            if not api_key or not _idle_limit_reached(fresh):
                 continue
-            rem = st.get("idle_remaining_s")
-            if rem is not None and rem <= 0:
-                # Re-verify live status right before terminating.
-                fresh = _refresh_runpod_cache(force=True)
-                if fresh.get("active_gpu_work") or not fresh.get("watchdog_enabled"):
+            terminated = []
+            for p in fresh["pods"]:
+                if p.get("status") != "RUNNING" or not p.get("id"):
                     continue
-                if (fresh.get("idle_remaining_s") or 1) > 0:
-                    continue
-                api_key, _ = runpod_gpu.resolve_api_key(STATE_DIR)
-                if not api_key:
-                    continue
-                terminated = []
-                for p in fresh.get("pods") or []:
-                    if p.get("status") == "RUNNING" and p.get("id"):
-                        ok, _code, _detail = runpod_gpu.terminate_pod(api_key, p["id"])
-                        if ok:
-                            terminated.append(p["id"])
-                if terminated:
-                    msg = f"Auto-terminated idle RunPod pod(s) {', '.join(terminated)} after {fresh['idle_timeout_min']}m inactivity at {time.strftime('%H:%M:%S')}"
-                    print(f"[runpod-watchdog] {msg}", flush=True)
-                    with RUNPOD_CACHE_LOCK:
-                        RUNPOD_CACHE["watchdog_last_action"] = msg
-                    _refresh_runpod_cache(force=True)
+                ok, code, _detail = runpod_gpu.terminate_pod(api_key, p["id"])
+                print(f"[runpod-watchdog] terminate {p['id']}: {'ok' if ok else 'FAILED'} (HTTP {code})", flush=True)
+                if ok:
+                    terminated.append(p["id"])
+            if terminated:
+                _mark_pods_gone(terminated)
+                msg = f"Auto-terminated idle RunPod pod(s) {', '.join(terminated)} after {fresh['idle_timeout_min']}m inactivity at {time.strftime('%H:%M:%S')}"
+                print(f"[runpod-watchdog] {msg}", flush=True)
+                with RUNPOD_CACHE_LOCK:
+                    RUNPOD_CACHE["watchdog_last_action"] = msg
+                _refresh_runpod_cache(force=True)
         except Exception as e:
-            print(f"[runpod-watchdog] err: {e}", flush=True)
+            print(f"[runpod-watchdog] err: {type(e).__name__}: {e}", flush=True)
+
+
+def _mark_pods_gone(ids: list[str]) -> None:
+    """Drop deleted pods from the last reading, in case the next check fails and that reading stays on screen."""
+    with RUNPOD_CACHE_LOCK:
+        c = RUNPOD_CACHE
+        c["pods"] = [p for p in c["pods"] if p.get("id") not in ids]
+        c["rate_per_hour_usd"] = round(sum(runpod_gpu.hourly_cost(p) for p in c["pods"]), 4)
+        if not any(p.get("status") == "RUNNING" for p in c["pods"]):
+            c["idle_since"] = None
+        if not any(p.get("status") in runpod_gpu.ACTIVE_STATES for p in c["pods"]):
+            c["vm_first_seen"] = None
+
+
+PROVIDER_WAIT_S = 12  # the longest a page request waits for a live check
+
+
+def _providers_state(wait: bool) -> tuple[dict, dict]:
+    """Return (colab, runpod). The watchdog loops do the checking, so a slow provider can't hold up the page.
+
+    With `wait`, or before the first reading, run both checks now and wait a bounded time for them.
+    """
+    def pending() -> bool:
+        return not (COLAB_CACHE["ts"] and RUNPOD_CACHE["ts"])
+    if wait or pending():
+        checks = [threading.Thread(target=fn, kwargs={"force": wait}, daemon=True)
+                  for fn in (_refresh_colab_cache, _refresh_runpod_cache)]
+        deadline = time.monotonic() + PROVIDER_WAIT_S
+        for t in checks:
+            t.start()
+        for t in checks:
+            t.join(max(0.0, deadline - time.monotonic()))
+    now = time.time()
+    with COLAB_CACHE_LOCK:
+        colab = _idle_view(COLAB_CACHE, now)
+    with RUNPOD_CACHE_LOCK:
+        runpod = _idle_view(RUNPOD_CACHE, now)
+    for st in (colab, runpod):
+        if not st["ts"]:
+            st["error"] = "Still waiting for the first check"
+    if not runpod["ts"]:
+        key, runpod["key_source"] = runpod_gpu.resolve_api_key(STATE_DIR)
+        runpod["configured"] = bool(key)
+    return colab, runpod
+
+
+_LAST_GOOD: dict[str, object] = {}
+_SECTION_LOGGED: dict[str, str] = {}
+
+
+def _section(errors: dict, name: str, read, empty):
+    """Read one part of /api/state. A failure keeps that part's last good value and is reported by name."""
+    try:
+        value = read()
+    except Exception as exc:
+        errors[name] = f"{type(exc).__name__}: {exc}"[:200]
+        if _SECTION_LOGGED.get(name) != errors[name]:
+            _SECTION_LOGGED[name] = errors[name]
+            print(f"[state] {name} failed: {errors[name]}\n{traceback.format_exc()}", flush=True)
+        return _LAST_GOOD.get(name, empty)
+    if _SECTION_LOGGED.pop(name, None):
+        print(f"[state] {name} reads again", flush=True)
+    _LAST_GOOD[name] = value
+    return value
+
+
+# What each part of /api/state looks like with nothing recorded.
+EMPTY_SECTIONS: dict[str, object] = {
+    "missing": {},
+    "rig": {"gpu": None, "gpus": [], "ram_used_gb": 0.0, "ram_total_gb": 0.0},
+    "compute": {"devices": [], "recipes": [], "stage": "offline", "selected": None, "active": False, "progress": 0.0,
+                "note": None, "idle": None, "idle_left": None, "connected": False, "busy": False},
+    "harvest": {"total": 0, "by_lang": {}, "by_repo": [], "excluded_eval_prs": 0, "active": False, "procs": [], "tasks": []},
+    "collect": {"total_runs": 0, "passed_runs": 0, "pass_rate": 0.0, "total_cost_usd": 0.0, "avg_cost_usd": 0.0,
+                "total_out_tokens": 0, "total_think_chars": 0, "by_lang": {},
+                "proxy": {"file": None, "ok_200": 0, "retries": 0, "finals": 0}, "active": False, "procs": [],
+                "requested_models": [], "active_workers": [], "recent_results": []},
+    "curate": {"sft_path": str(SFT_JSONL_PATH), "sft_exists": False, "sft_size_mb": 0.0, "exported_count": 0,
+               "by_lang": {}, "tok_bins": {}, "total_tokens": 0, "total_think_tokens": 0, "items": [],
+               "eval_overlap": {"status": "unchecked", "reason": "The packed dataset could not be read."}, "eval_lock_ok": False},
+    "patch": {"adapters": [], "architecture": {}},
+    "exam": {"core_tasks": [], "leaderboard": [], "suites_sig": "", "suites": [], "live": None, "validation": None, "sregym": None},
+    "runs": {"sig": "", "total": 0, "live": []},
+}
+
+
+def _pack_scores(path: pathlib.Path, ref: str, rows: dict) -> None:
+    """Only join completed arms from this invocation. The partial file is rewritten in place."""
+    try:
+        if path.stat().st_size > 16_000_000:
+            return
+        card = _read_state(path)
+    except (OSError, ValueError, RecursionError):
+        return
+    if not isinstance(card, dict) or not isinstance(card.get("arms"), dict):
+        return
+    if ref and card.get("ref_sha256") and not str(card["ref_sha256"]).startswith(ref):
+        return
+
+    def mean(data, key):
+        pair = data.get(key) if isinstance(data, dict) else None
+        v = pair[0] if isinstance(pair, list) and pair else None
+        return v if type(v) in (int, float) and 0 <= v < 1e10 else None
+
+    for name, row in rows.items():
+        arm = card["arms"].get(name)
+        if not isinstance(arm, dict) or row.get("failed"):
+            continue
+        for key in ("kld", "top1_pct"):
+            value = mean(arm.get("overall"), key)
+            if value is not None:
+                row[key] = value
+        curve = arm.get("paired_depth_curve")
+        if isinstance(curve, dict):
+            for depth in ("8000", "64000", "128000", "250000"):
+                value = mean(curve.get(depth), "kld")
+                if value is not None:
+                    row["depth"][depth] = value
+
+
+def _pack_sweep(rec: dict) -> dict | None:
+    """Read the latest Basalt sweep. dt is cumulative within each arm, including only uncached conversations."""
+    log = pathlib.Path(rec["log"])
+    try:
+        with log.open("rb") as stream:
+            data = stream.read(2_000_000).decode("utf-8", "replace")
+    except OSError:
+        return None
+    start = data.rfind("EVAL_START ")
+    if start >= 0:
+        data = data[start:]
+    header = re.search(r"^EVAL_START .*?convs=(\d{1,6}) arms=(\d{1,6})", data, re.M)
+    ref = re.search(r"\bref_sha=([0-9a-f]+)", data)
+    total = int(header[2]) if header else (rec.get("progress") or {}).get("of")
+    if not isinstance(total, int) or total < 1:
+        total = None
+    convs = int(header[1]) if header else None
+    rows, durations = {}, []
+    current, done, cached, dt, number = "", 0, 0, 0.0, 0
+    for raw in data.splitlines():
+        line = raw.strip()
+        if match := re.match(r"=== ARM: ([\w.-]+)", line):
+            current, done, cached, dt = match[1], 0, 0, 0.0
+            number += 1
+        elif match := re.match(r"\[ready\] .*?\(running (\d{1,6})/(\d{1,6}) convs", line):
+            convs = int(match[2])
+            cached = done = max(0, convs - int(match[1]))
+        elif match := re.match(r"([\w.-]+)\s+\[\s*(\d{1,6})/(\d{1,6})\] conv .*?dt=(\d{1,8}(?:\.\d+)?)s", line):
+            if match[1] == current:
+                done, convs, dt = cached + int(match[2]), cached + int(match[3]), float(match[4])
+        elif match := re.match(r"RESULT ([\w.-]+)\s+\(\s*\d+ convs\): KLD=(\d{1,8}(?:\.\d+)?).*?top1=(\d{1,3}(?:\.\d+)?)%", line):
+            name = match[1]
+            rows[name] = {"name": name, "kld": float(match[2]), "top1_pct": float(match[3]), "depth": {}}
+            if name == current and not cached and dt and done == convs:
+                durations.append(dt)
+        elif line.startswith("paired_depth:") and current in rows:
+            for depth, value in re.findall(r"\b(8000|64000|128000|250000)=(\d{1,8}(?:\.\d+)?)", line):
+                rows[current]["depth"][depth] = float(value)
+        elif match := re.match(r"FAILED ([\w.-]+):", line):
+            if current != match[1]:
+                current, done, dt = match[1], 0, 0.0
+                number += 1
+            rows[current] = {"name": current, "failed": True, "depth": {}}
+    if not number:
+        return None
+    if rec["out_dir"]:
+        folder = pathlib.Path(rec["out_dir"])
+        _pack_scores(folder / "scorecard_v1.partial.json", ref[1] if ref else "", rows)
+        if "WROTE " in data or rec["status"] != "running":
+            _pack_scores(folder / "scorecard_v1.json", ref[1] if ref else "", rows)
+    eta = None
+    if durations and total and number <= total and rec["status"] == "running":
+        pace = sum(durations) / len(durations)
+        remaining = 0 if current in rows else max(0, pace - dt)
+        eta = round((total - number) * pace + remaining) or None
+    return {"arm": current, "number": number, "total": total, "done": done, "convs": convs,
+            "eta_s": eta, "scores": list(rows.values()), "failed": sum(bool(r.get("failed")) for r in rows.values())}
+
+
+def _process_started(rec: dict) -> float | None:
+    """When the recorded process started. `kiln start --pid` can attach hours after the job was launched."""
+    proc = rec.get("process")
+    if not proc or not proc.get("started") or not hasattr(time, "CLOCK_BOOTTIME"):
+        return None
+    identity = runs.process_identity(os.getpid())
+    if not identity or identity["boot"] != proc.get("boot"):
+        return None
+    return round(time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)) + proc["started"] / os.sysconf("SC_CLK_TCK")
+
+
+# The count, then the item's name: what follows up to a wide gap or the first name=value.
+_COUNTER_RE = re.compile(r"\[\s*(\d{1,6})/(\d{1,6})\]\s*(?:\w+=\S+\s+)*((?:(?!\s\s|\s\w+=).){0,80})")
+_SECONDS_RE = re.compile(r"\b[A-Za-z_]+=(\d{1,7}(?:\.\d+)?)s\b")
+PACE_ITEMS = 5  # an estimate goes by this many of the latest items, because a queue can get slower partway
+_COUNT_SEEN: dict[str, tuple[int, float]] = {}  # run id -> (its count, when KILN first saw that count)
+
+
+def _log_counter(path: pathlib.Path) -> dict | None:
+    """The count a job prints itself, such as `DONE [52/82] name gen=384.3s`, or None.
+
+    `items` has [name, seconds] for each count, with None where the line gives no time. `round` goes up when the
+    count starts over, so one pass of several never looks like the whole job.
+    """
+    try:
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 2_000_000))
+            lines = stream.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    done = of = most = 0
+    rounds, items = 1, []
+    for line in lines:
+        match = _COUNTER_RE.search(line)
+        if not match or not 1 <= int(match[1]) <= int(match[2]) or int(match[2]) < 2:
+            continue
+        n, total = int(match[1]), int(match[2])
+        if n < done:
+            if n > 1:
+                return None  # item numbers out of order, so this is not a count
+            # A longer count after a short one is the real work after some setup.
+            rounds, items = (1 if total > most else rounds + 1), []
+        took = [float(s) for s in _SECONDS_RE.findall(line)]
+        if n != done or not items:
+            items.append([runs.redact(match[3].strip()), None])
+        if took:
+            items[-1][1] = round(sum(took), 1)
+        done, of, most = n, total, max(most, total)
+    if not of:
+        return None
+    if len(items) > 1 and items[-1][1] is None and items[-2][1] is not None:
+        done, items = done - 1, items[:-1]  # the others say how long they took, so the last one still runs
+    return {"done": done, "of": of, "round": rounds, "items": items}
+
+
+def _run_outlook(rec: dict) -> dict:
+    """How far a live run is and how long it still needs. A part the job doesn't tell stays None."""
+    out = {"counter": None, "pace": None, "eta_s": None}
+    said = rec["progress"] or {}
+    if isinstance(said.get("done"), int) and isinstance(said.get("of"), int):
+        found = {"done": said["done"], "of": said["of"], "round": 1, "items": []}
+    else:
+        found = _log_counter(pathlib.Path(rec["log"])) if rec["log"] else None
+    if not found:
+        return out
+    done, left = found["done"], found["of"] - found["done"]
+    out["counter"] = {k: found[k] for k in ("done", "of", "round")}
+    now = time.time()
+    if _COUNT_SEEN.get(rec["id"], (None,))[0] != done:
+        _COUNT_SEEN[rec["id"]] = (done, now)
+    began = runs.epoch(rec["started"]) or now
+    if not re.fullmatch(r"-?\S*?(?:ba|z|fi|da)?sh(?: -\w+)*", rec["command"] or ""):  # a terminal can be days old
+        began = min(began, _process_started(rec) or now)
+    took = [secs for _, secs in found["items"]]
+    # Times that add up to more than the run has lasted are running totals, or items side by side. They set no pace.
+    if len(took) >= PACE_ITEMS and None not in took and sum(took) <= now - began:
+        out["pace"] = found["items"]
+    if left < 1 or found["round"] > 1:
+        return out
+    if out["pace"]:
+        each = sum(took[-PACE_ITEMS:]) / PACE_ITEMS
+        out["eta_s"] = round(max(left * each - (now - _COUNT_SEEN[rec["id"]][1]), (left - 1) * each))
+    elif done >= 2:
+        out["eta_s"] = round((now - began) / done * left)
+    return out
+
+
+def _run_view(rec: dict) -> dict:
+    """One run as the page lists it."""
+    rows = runs.read_rows(rec) if rec["results"] else []
+    view = {k: rec[k] for k in ("id", "kind", "name", "model", "exam", "status", "started", "ended", "exit", "settings",
+                                "engine", "pod_id", "progress", "source", "parent")}
+    view["score"] = runs.score(rec, rows) or rec["score"]
+    view["cost_usd"] = runs.total_cost(rec, rows)
+    view["has_log"] = _run_log(rec) is not None
+    live = rec["status"] == "running"
+    if live:
+        proc = rec["process"] or {}
+        view.update(_run_outlook(rec), wrote_at=runs.last_write(rec), pid=proc.get("pid") if proc.get("started") else None)
+    if rec["log"] and (pathlib.Path(rec["log"]).name == "eval_v1_packs.log" or rec["source"] == "eval_v1_packs.py"):
+        view["sweep"] = _pack_sweep(rec)
+        if view["sweep"]:
+            started = _process_started(rec)
+            if started:
+                view["process_started"] = started
+            if live:
+                view.update(counter=None, pace=None, eta_s=view["sweep"]["eta_s"])
+    if rec["kind"] == "train":
+        parsed = _run_training(rec)
+        if parsed and (parsed[1]["points"] or parsed[1]["simpo_step"]):
+            m = parsed[1]
+            view["training"] = {"step": m["simpo_step"] or m["current_step"], "of": m["simpo_total_steps"] or m["total_steps"],
+                                "loss": m["simpo_loss"] if m["simpo_loss"] is not None else m["last_loss"], "stage": m["stage"]}
+            if live:
+                view.update(counter=None, pace=None, eta_s=m["eta_s"])
+    return view
+
+
+def _run_log(rec: dict) -> pathlib.Path | None:
+    """The run's log, or for an exam without one the session it wrote last."""
+    if rec["log"]:
+        path = pathlib.Path(rec["log"])
+        return path if path.is_file() else None
+    if rec["kind"] != "exam" or not rec["out_dir"]:
+        return None
+    return max(pathlib.Path(rec["out_dir"]).glob("*/stdout.jsonl"), key=lambda p: p.stat().st_mtime, default=None)
+
+
+def _stop_run(run_id: str) -> dict:
+    """Stop a recorded job on this machine, whoever started it."""
+    print(f"[runs] stop asked for {run_id}", flush=True)
+    try:
+        left = runs.stop(run_id)
+    except (OSError, ValueError) as exc:
+        print(f"[runs] did not stop {run_id}: {exc}", flush=True)
+        return {"ok": False, "error": str(exc)}
+    if left:
+        print(f"[runs] {run_id} got the stop signal, still there: pid {', '.join(map(str, left))}", flush=True)
+        return {"ok": False, "error": f"The job got the stop signal, but process {left[0]} is still running. It may be saving its work, so check again in a minute."}
+    print(f"[runs] stopped {run_id}", flush=True)
+    return {"ok": True, "message": "Job stopped."}
+
+
+def _read_runs_state() -> dict:
+    """The live runs in full. `sig` changes when the finished ones do, so the page knows when to ask for the list again."""
+    records = runs.load_all()
+    known = [[r[k] for k in ("id", "status", "ended", "name", "model", "exam", "score", "cost_usd", "pod_cost_usd")] for r in records if r["status"] != "running"]
+    return {"sig": hashlib.sha256(json.dumps(known).encode()).hexdigest()[:12], "total": len(records),
+            "live": [_run_view(r) for r in records if r["status"] == "running"]}
+
+
+def _run_detail(run_id: str) -> dict | None:
+    rec = runs.load(run_id)
+    if rec is None:
+        return None
+    out = _run_view(rec)
+    out.update({k: rec[k] for k in ("command", "cwd", "log", "results", "out_dir")})
+    out["rows"] = [{
+        **{k: r.get(k) for k in ("task", "run", "model", "passed", "score", "of", "timed_out", "secs", "turns", "tools", "out_tokens", "cost_usd")},
+        "has_trace": _row_trace(r, rec) is not None,
+    } for r in runs.read_rows(rec)]
+    out["children"] = [r["id"] for r in runs.load_all() if r["parent"] == run_id]
+    return out
+
+
+def _row_dirs(row: dict, rec: dict | None = None) -> list[pathlib.Path]:
+    """Candidate task folders behind a result row: explicit workdir, run out_dir, or swe26 state root."""
+    name = re.sub(r"[/: ]", "-", str(row.get("model") or "")) + f"_{row.get('run')}"
+    places = [pathlib.Path(row["workdir"])] if row.get("workdir") else []
+    if rec and rec["out_dir"]:
+        places.append(pathlib.Path(rec["out_dir"]) / str(row["task"]))
+    places.append(SWE26_STATE_ROOT / name / str(row["task"]))
+    return places
+
+
+def _row_trace(row: dict, rec: dict | None = None) -> pathlib.Path | None:
+    """The recorded session behind a result row: in the folder the row names, or where run.sh puts it."""
+    return next((d / "stdout.jsonl" for d in _row_dirs(row, rec) if (d / "stdout.jsonl").is_file()), None)
+
+
+_CHECK_COUNTS_CACHE: dict[tuple[str, int, int], dict | None] = {}
+_SWE26_MANIFEST_CACHE: tuple[str, int, int, dict] | None = None
+_LIVE_TEST_LOCK = threading.Lock()
+_LIVE_TEST_RUN_LOCK = threading.Lock()
+_LIVE_TEST_CACHE: dict[str, dict] = {}
+_TASK_BASELINE_CACHE: dict[str, tuple[int, int]] = {}
+_SHADOW_SKIP_DIRS = frozenset({"__pycache__", ".git", ".pytest_cache", ".mypy_cache", ".check", ".tox", ".venv", "node_modules"})
+_LIVE_TEST_TIMEOUT_S = 45
+_LIVE_TEST_SCAN_INTERVAL_S = 3.0
+_LIVE_TEST_IDLE_RESCAN_S = 8.0
+_LIVE_TEST_COOLDOWN_S = 4.0
+
+
+def _parse_test_output_counts(text: str, allow_pass: bool = False) -> dict | None:
+    """Extract subtest pass/total counts from SymPy, Django unittest, or pytest output."""
+    if not text:
+        return None
+    flat = re.sub(r"[|\r\n]+", " ", text)
+    sym_matches = list(re.finditer(r"tests finished:\s*(.+?)(?:\bin\s+[\d.]+\s+seconds\b|$)", flat, re.IGNORECASE))
+    for m_sym in reversed(sym_matches):
+        seg = m_sym.group(1)
+        mp = re.search(r"\b(\d+)\s+passed\b", seg)
+        mf = re.search(r"\b(\d+)\s+failed\b", seg)
+        me = re.search(r"\b(\d+)\s+exceptions?\b", seg)
+        if mp or mf or me:
+            p = int(mp.group(1)) if mp else 0
+            f = int(mf.group(1)) if mf else 0
+            e = int(me.group(1)) if me else 0
+            if p + f + e > 0 and (allow_pass or (f + e) > 0):
+                return {"passed": p, "total": p + f + e}
+
+    ran_matches = list(re.finditer(r"\bRan\s+(\d+)\s+tests?\b", flat))
+    for m_ran in reversed(ran_matches):
+        ran = int(m_ran.group(1))
+        if ran <= 0:
+            continue
+        after = flat[m_ran.end():]
+        m_fail = re.search(r"\bFAILED\s*\(([^)]+)\)", after)
+        if m_fail:
+            inside = m_fail.group(1)
+            nf = int(m.group(1)) if (m := re.search(r"\bfailures?=(\d+)", inside)) else 0
+            ne = int(m.group(1)) if (m := re.search(r"\berrors?=(\d+)", inside)) else 0
+            if (nf + ne) > 0:
+                return {"passed": max(0, ran - nf - ne), "total": ran}
+        elif allow_pass and re.search(r"(?:^|\s)OK(?:\s|\(|$)", after):
+            return {"passed": ran, "total": ran}
+
+    chunks = [ln.strip() for ln in re.split(r"[\r\n|]+", text) if ln.strip()]
+    for ln in reversed(chunks):
+        m_py = re.search(
+            r"(?:^|=+\s*)([^=]*?\b\d+\s+(?:passed|failed|errors?)\b[^=]*?)\s+in\s+[\d.]+s(?:\s*\([^)]*\))?(?:\s*=+|\s*$)",
+            ln,
+        )
+        if not m_py:
+            continue
+        seg = m_py.group(1)
+        mp = re.search(r"\b(\d+)\s+passed\b", seg)
+        mf = re.search(r"\b(\d+)\s+failed\b", seg)
+        me = re.search(r"\b(\d+)\s+errors?\b", seg)
+        if mp or mf or me:
+            p = int(mp.group(1)) if mp else 0
+            f = int(mf.group(1)) if mf else 0
+            e = int(me.group(1)) if me else 0
+            if p + f + e > 0 and (allow_pass or (f + e) > 0):
+                return {"passed": p, "total": p + f + e}
+    return None
+
+
+def _parse_check_counts(text: str) -> dict | None:
+    """Extract failing test pass/total counts from a check.txt summary line (SymPy, Django unittest, pytest)."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    target = next((ln for ln in lines if ln.startswith("FAIL  fail_to_pass")), None)
+    if target is None:
+        target = next((ln for ln in lines if ln.startswith("FAIL  pass_to_pass")), None)
+    if target is None:
+        return None
+    return _parse_test_output_counts(target, allow_pass=False)
+
+
+def _swe26_task_spec(task_id: str) -> dict | None:
+    """Load the swe26 task spec (test_files, test_cmd, pythonpath) from manifest.json."""
+    global _SWE26_MANIFEST_CACHE
+    mpath = SWE26_MANIFEST_PATH if SWE26_MANIFEST_PATH.is_file() else (BUNDLED_SWE26 / "manifest.json")
+    try:
+        st = mpath.stat()
+    except OSError:
+        return None
+    if _SWE26_MANIFEST_CACHE is None or _SWE26_MANIFEST_CACHE[:3] != (str(mpath), st.st_mtime_ns, st.st_size):
+        try:
+            data = json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        tasks = data.get("tasks") if isinstance(data, dict) else None
+        _SWE26_MANIFEST_CACHE = (str(mpath), st.st_mtime_ns, st.st_size, tasks if isinstance(tasks, dict) else {})
+    spec = _SWE26_MANIFEST_CACHE[3].get(task_id)
+    return spec if isinstance(spec, dict) else None
+
+
+def _workspace_fingerprint(proj: pathlib.Path, test_files: set[str], ref_mtime_ns: int) -> tuple[str, set[str]]:
+    """Digest non-vendor workspace files and note files modified since task start."""
+    h = hashlib.blake2b(digest_size=16)
+    modified: set[str] = set()
+    entries: list[tuple[str, int, int]] = []
+    for cur, dirs, files in os.walk(proj):
+        rel = os.path.relpath(cur, proj)
+        dirs[:] = sorted(d for d in dirs if d not in _SHADOW_SKIP_DIRS and not (rel == "." and d == ".vendor"))
+        for f in sorted(files):
+            r_str = f if rel == "." else f"{rel}/{f}"
+            if r_str in test_files:
+                continue
+            full = os.path.join(cur, f)
+            try:
+                st = os.lstat(full)
+            except OSError:
+                continue
+            entries.append((r_str, st.st_mtime_ns, st.st_size))
+            if st.st_mtime_ns >= ref_mtime_ns:
+                modified.add(r_str)
+    for r_str, mtime_ns, size in entries:
+        h.update(f"{r_str}\0{mtime_ns}\0{size}\n".encode("utf-8", errors="surrogateescape"))
+    return h.hexdigest(), modified
+
+
+def _build_shadow_workspace(
+    proj: pathlib.Path,
+    post_dir: pathlib.Path,
+    test_files: list[str],
+    modified_rels: set[str],
+    dst: pathlib.Path,
+) -> None:
+    """Create an isolated shadow copy of proj with hidden tests_post overlaid, never mutating proj."""
+    test_set = set(test_files)
+    dst.mkdir(parents=True, exist_ok=True)
+    same_dev = os.stat(proj).st_dev == os.stat(dst).st_dev
+    for cur, dirs, files in os.walk(proj):
+        rel = os.path.relpath(cur, proj)
+        out_dir = dst if rel == "." else dst / rel
+        out_dir.mkdir(parents=True, exist_ok=True)
+        keep_dirs: list[str] = []
+        for d in dirs:
+            if d in _SHADOW_SKIP_DIRS:
+                continue
+            if rel == "." and d == ".vendor":
+                os.symlink(os.path.join(cur, d), out_dir / d)
+                continue
+            keep_dirs.append(d)
+        dirs[:] = keep_dirs
+        for f in files:
+            r_str = f if rel == "." else f"{rel}/{f}"
+            if r_str in test_set:
+                continue
+            src_f = os.path.join(cur, f)
+            dst_f = out_dir / f
+            try:
+                if os.path.islink(src_f):
+                    os.symlink(os.readlink(src_f), dst_f)
+                elif same_dev and r_str not in modified_rels:
+                    os.link(src_f, dst_f)
+                else:
+                    shutil.copy2(src_f, dst_f)
+            except OSError:
+                if os.path.exists(src_f):
+                    shutil.copy2(src_f, dst_f)
+    for rel in test_files:
+        dst_f = dst / rel
+        dst_f.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(post_dir / rel, dst_f)
+
+
+def _shadow_parent_dir(task_dir: pathlib.Path) -> pathlib.Path:
+    """Prefer a hidden scratch dir on the same filesystem as task_dir (outside omp's sandbox) for fast hardlinks."""
+    cand = task_dir.parent.parent / ".kiln-shadow"
+    try:
+        cand.mkdir(parents=True, exist_ok=True)
+        if os.access(cand, os.W_OK):
+            # Prune stale shadow dirs left behind by an abrupt server kill (>10m old)
+            cutoff = time.time() - 600
+            for child in cand.iterdir():
+                if child.name.startswith("p-"):
+                    try:
+                        if child.stat().st_mtime < cutoff:
+                            shutil.rmtree(child, ignore_errors=True)
+                    except OSError:
+                        pass
+            return cand
+    except OSError:
+        pass
+    return pathlib.Path(tempfile.gettempdir())
+
+
+def _run_hidden_suite(
+    proj: pathlib.Path,
+    post_dir: pathlib.Path,
+    spec: dict,
+    modified_rels: set[str],
+    shadow_parent: pathlib.Path,
+    timeout_s: int = _LIVE_TEST_TIMEOUT_S,
+) -> tuple[str, dict | None, str | None]:
+    """Run hidden tests_post in an isolated shadow directory. Returns (status, counts, error_line)."""
+    test_files = list(spec.get("test_files") or [])
+    if not test_files or not all((post_dir / rel).is_file() for rel in test_files):
+        return "error", None, "Hidden test files unavailable"
+    tmp_dir = pathlib.Path(tempfile.mkdtemp(prefix="p-", dir=str(shadow_parent)))
+    try:
+        root = tmp_dir / "proj"
+        _build_shadow_workspace(proj, post_dir, test_files, modified_rels, root)
+        env = dict(os.environ)
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        pypath = spec.get("pythonpath") or [".vendor", "."]
+        env["PYTHONPATH"] = os.pathsep.join(str(root / p) for p in pypath)
+        django_label = spec.get("use_django_runtests")
+        test_cmd = spec.get("test_cmd")
+        if django_label:
+            cmd = [sys.executable, "-B", "tests/runtests.py", str(django_label), "--parallel=1", "-v", "1"]
+        elif isinstance(test_cmd, list) and len(test_cmd) >= 2:
+            cmd = [sys.executable, "-B", *map(str, test_cmd[1:])]
+        else:
+            return "error", None, "Task manifest missing test_cmd"
+
+        def _preexec() -> None:
+            os.setsid()
+            try:
+                os.nice(10)
+            except OSError:
+                pass
+
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(root),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            preexec_fn=_preexec,
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+            proc.communicate()
+            return "timeout", None, f"Hidden tests timed out after {timeout_s}s"
+        out = (stdout + "\n" + stderr).strip()
+        counts = _parse_test_output_counts(out, allow_pass=True)
+        if counts:
+            status = "pass" if (proc.returncode == 0 and counts["passed"] >= counts["total"]) else "fail"
+            return status, counts, None
+        tail = " | ".join(ln.strip() for ln in out.splitlines()[-4:] if ln.strip())[:200]
+        return "error", None, tail or f"Test runner exited {proc.returncode}"
+    except Exception as exc:
+        return "error", None, str(exc)[:200]
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _snapshot_live_test_entry(entry: dict, now: float) -> dict:
+    passed = entry.get("passed")
+    total = entry.get("total")
+    baseline = entry.get("baseline")
+    delta = (passed - baseline) if (passed is not None and baseline is not None) else None
+    finished = entry.get("last_finished_at") or 0.0
+    return {
+        "passed": passed,
+        "total": total,
+        "baseline": baseline,
+        "best": entry.get("best"),
+        "delta": delta,
+        "status": entry.get("status") or "checking",
+        "checking": bool(entry.get("checking")),
+        "edits": int(entry.get("edits") or 0),
+        "history": [dict(pt) for pt in (entry.get("history") or [])],
+        "checked_age_s": max(0, int(now - finished)) if finished else None,
+        "error": entry.get("error"),
+    }
+
+
+def _run_live_subtest_probe(
+    key: str,
+    task_dir: pathlib.Path,
+    task_id: str,
+    spec: dict,
+    post_dir: pathlib.Path,
+    tools: int,
+) -> None:
+    if not _LIVE_TEST_RUN_LOCK.acquire(blocking=False):
+        with _LIVE_TEST_LOCK:
+            if entry := _LIVE_TEST_CACHE.get(key):
+                entry["in_flight"] = False
+        return
+    try:
+        if (task_dir / "check.txt").exists():
+            return
+        proj = task_dir / "proj"
+        if not proj.is_dir():
+            return
+        try:
+            ref_ns = task_dir.stat().st_ctime_ns - 5_000_000_000
+        except OSError:
+            ref_ns = 0
+        test_set = set(spec.get("test_files") or [])
+        fp, modified = _workspace_fingerprint(proj, test_set, ref_ns)
+        now = time.time()
+        with _LIVE_TEST_LOCK:
+            entry = _LIVE_TEST_CACHE.get(key)
+            if entry is None:
+                return
+            entry["last_scan_at"] = now
+            entry["last_scan_tools"] = tools
+            entry["edits"] = len(modified)
+            if entry.get("last_fp") == fp and entry.get("last_finished_at"):
+                entry["checking"] = False
+                return
+            if entry.get("last_finished_at") and (now - entry["last_finished_at"]) < _LIVE_TEST_COOLDOWN_S:
+                return
+            entry["checking"] = True
+
+        shadow_parent = _shadow_parent_dir(task_dir)
+
+        # If attaching mid-run after edits already exist, fetch the clean unpatched baseline once per task_id.
+        template_proj = SWE26_CACHE_DIR / "tasks" / task_id / "project"
+        baseline_val = _TASK_BASELINE_CACHE.get(task_id)
+        if baseline_val is None and modified and template_proj.is_dir():
+            _, b_counts, _ = _run_hidden_suite(template_proj, post_dir, spec, set(), shadow_parent)
+            if b_counts:
+                baseline_val = (b_counts["passed"], b_counts["total"])
+                _TASK_BASELINE_CACHE[task_id] = baseline_val
+
+        status, counts, err = _run_hidden_suite(proj, post_dir, spec, modified, shadow_parent)
+        done_at = time.time()
+        if counts and not modified and task_id not in _TASK_BASELINE_CACHE:
+            baseline_val = (counts["passed"], counts["total"])
+            _TASK_BASELINE_CACHE[task_id] = baseline_val
+
+        with _LIVE_TEST_LOCK:
+            entry = _LIVE_TEST_CACHE.get(key)
+            if entry is None:
+                return
+            entry["last_fp"] = fp
+            entry["last_finished_at"] = done_at
+            entry["last_scan_at"] = done_at
+            entry["checking"] = False
+            entry["edits"] = len(modified)
+            if baseline_val is not None:
+                entry["baseline"] = baseline_val[0]
+                if entry.get("total") is None:
+                    entry["total"] = baseline_val[1]
+            if counts:
+                p, tot = counts["passed"], counts["total"]
+                entry["passed"] = p
+                entry["total"] = tot
+                entry["status"] = status
+                entry["error"] = None
+                if entry.get("baseline") is None:
+                    entry["baseline"] = p
+                prev_best = entry.get("best")
+                entry["best"] = p if prev_best is None else max(prev_best, p)
+                hist = entry.setdefault("history", [])
+                if not hist and entry["baseline"] is not None and entry["baseline"] != p:
+                    hist.append({"passed": entry["baseline"], "total": tot})
+                if not hist or hist[-1]["passed"] != p or hist[-1]["total"] != tot:
+                    hist.append({"passed": p, "total": tot})
+                    if len(hist) > 24:
+                        del hist[:-24]
+            else:
+                entry["status"] = status
+                entry["error"] = err
+                if status == "error":
+                    entry["passed"] = None
+    finally:
+        with _LIVE_TEST_LOCK:
+            if entry := _LIVE_TEST_CACHE.get(key):
+                entry["in_flight"] = False
+                entry["checking"] = False
+        _LIVE_TEST_RUN_LOCK.release()
+
+
+def _probe_live_subtests(task_dir: pathlib.Path, task_id: str, tools: int) -> dict | None:
+    """Return cached live hidden-test counts for an active swe26 worker and trigger a background shadow check if needed."""
+    proj = task_dir / "proj"
+    if not proj.is_dir() or (task_dir / "check.txt").exists():
+        return None
+    spec = _swe26_task_spec(task_id)
+    if not spec:
+        return None
+    post_dir = SWE26_CACHE_DIR / "tasks" / task_id / "check" / "tests_post"
+    test_files = list(spec.get("test_files") or [])
+    if not test_files or not post_dir.is_dir() or not all((post_dir / rel).is_file() for rel in test_files):
+        return None
+
+    now = time.time()
+    key = str(task_dir)
+    should_spawn = False
+    with _LIVE_TEST_LOCK:
+        # Evict finished or stale entries so the cache stays bounded
+        if len(_LIVE_TEST_CACHE) > 24:
+            for k in list(_LIVE_TEST_CACHE):
+                if k != key and not _LIVE_TEST_CACHE[k].get("in_flight"):
+                    if (now - _LIVE_TEST_CACHE[k].get("last_seen_at", 0.0)) > 3600:
+                        _LIVE_TEST_CACHE.pop(k, None)
+        entry = _LIVE_TEST_CACHE.get(key)
+        if entry is None:
+            base = _TASK_BASELINE_CACHE.get(task_id)
+            entry = {
+                "passed": None,
+                "total": base[1] if base else None,
+                "baseline": base[0] if base else None,
+                "best": None,
+                "status": "checking",
+                "checking": True,
+                "edits": 0,
+                "history": [],
+                "error": None,
+                "last_fp": None,
+                "last_scan_at": 0.0,
+                "last_scan_tools": -1,
+                "last_finished_at": 0.0,
+                "last_seen_at": now,
+                "in_flight": False,
+            }
+            _LIVE_TEST_CACHE[key] = entry
+            should_spawn = True
+        else:
+            entry["last_seen_at"] = now
+            if not entry.get("in_flight"):
+                since_scan = now - (entry.get("last_scan_at") or 0.0)
+                if entry.get("last_finished_at") == 0.0:
+                    should_spawn = since_scan >= 1.0
+                elif since_scan >= _LIVE_TEST_SCAN_INTERVAL_S and (
+                    tools != entry.get("last_scan_tools") or since_scan >= _LIVE_TEST_IDLE_RESCAN_S
+                ):
+                    should_spawn = True
+        if should_spawn:
+            entry["in_flight"] = True
+        snap = _snapshot_live_test_entry(entry, now)
+
+    if should_spawn:
+        threading.Thread(
+            target=_run_live_subtest_probe,
+            args=(key, task_dir, task_id, spec, post_dir, tools),
+            daemon=True,
+        ).start()
+    return snap
+
+
+def _row_test_counts(row: dict, rec: dict | None = None) -> dict | None:
+    """Read pass/total subtest counts from check.txt beside a failed result row."""
+    chk = next((d / "check.txt" for d in _row_dirs(row, rec) if (d / "check.txt").is_file()), None)
+    if chk is None:
+        return None
+    try:
+        st = chk.stat()
+    except OSError:
+        return None
+    key = (str(chk), st.st_mtime_ns, st.st_size)
+    if key in _CHECK_COUNTS_CACHE:
+        return _CHECK_COUNTS_CACHE[key]
+    try:
+        counts = _parse_check_counts(chk.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        counts = None
+    _CHECK_COUNTS_CACHE[key] = counts
+    return counts
+
+
+def _exam_records() -> list[dict]:
+    return [r for r in runs.load_all() if r["kind"] == "exam" and r["results"]]
+
+
+def _exam_tier(model: str, engine: str | None = None) -> str:
+    """Whose model it is. The teacher may appear in a local student's adapter suffix, so only the start counts.
+
+    A cost above zero proves nothing: local runs can carry a placeholder price.
+    """
+    family = model.lower().rsplit("/", 1)[-1].split("-", 1)[0]
+    if family in ("claude", "gpt", "gemini", "fable", "astra", "neon"):
+        return "FRONTIER"
+    hosted = engine not in (None, "basalt", "llama.cpp")
+    return "OPEN" if hosted or "/" in model or family in ("kimi", "deepseek") else "LOCAL"
+
+
+def _exams_sig() -> str:
+    """Changes when any exam result does. It costs a few file stats, so the page can ask on every refresh."""
+    records = _exam_records()
+    files = {*_swe26_results_paths(), VAL_RESULTS_PATH, VAL_MANIFEST_PATH, SWE26_MANIFEST_PATH, *(p for r in records for p in runs.result_files(r))}
+    seen = [[r[k] for k in ("id", "status", "exam", "name", "model", "tasks")] for r in records]
+    for path in sorted(map(str, files)):
+        try:
+            st = os.stat(path)
+            seen.append([path, st.st_mtime_ns, st.st_size])
+        except OSError:
+            pass
+    return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:12]
+
+
+_EXAMS_CACHE: dict = {"sig": None, "suites": []}
+_EXAM_ROW_FIELDS = ("passed", "timed_out", "score", "of", "pass_to_pass", "fail_to_pass", "secs", "turns", "tools", "out_tokens",
+                    "cost_usd", "list_price_usd", "tool_mix")
+_EXAM_SETTINGS = ("thinking", "context", "time_limit_s", "extra_prompt")
+
+
+def _read_exams() -> dict:
+    """Every exam with results: its tasks, and what each run did on each of them. Partial runs are included."""
+    sig = _exams_sig()
+    if _EXAMS_CACHE["sig"] == sig:
+        return dict(_EXAMS_CACHE)
+    val = _read_state(VAL_MANIFEST_PATH)
+    meta = {**_load_manifest_tasks(), **(_read_state(SWE26_MANIFEST_PATH).get("tasks") or {}), **(val.get("tasks") or {})}
+    # These two have a fixed task list. Any other exam covers whatever its records name.
+    exams = {"swe26": (list(SWE26_CORE_TASKS), [(r, None) for r in _read_swe26_rows()]),
+             "swe26-val": (list(val.get("task_ids") or []), [(r, None) for r in runs.read_jsonl(str(VAL_RESULTS_PATH))])}
+    fixed = {name for name, (tasks, _) in exams.items() if tasks}
+    for rec in reversed(_exam_records()):  # oldest first, so a newer result wins
+        name = rec["exam"] or "other"
+        tasks, rows = exams.setdefault(name, ([], []))
+        mine = runs.read_rows(rec)
+        if name not in fixed:
+            tasks += [t for t in (rec["tasks"] or [r["task"] for r in mine]) if t not in tasks]
+        rows += [(r, rec) for r in mine]
+    suites = []
+    for name, (tasks, rows) in exams.items():
+        found: dict[tuple[str, str], dict] = {}
+        for row, rec in rows:
+            if row["task"] not in tasks or row.get("passed") is None:
+                continue
+            key = tuple(str(row.get(k) or (rec or {}).get(k2) or "") for k, k2 in (("model", "model"), ("run", "name")))
+            run = found.setdefault(key, {"model": key[0], "run": key[1], "tier": "LOCAL", "record": None, "live": False,
+                                         "ended": None, "settings": {}, "engine": None, "tasks": {}})
+            if rec:
+                run.update(record=rec["id"], live=rec["status"] == "running", engine=rec["engine"] if rec["engine"]["name"] else None)
+                run["ended"] = rec["ended"]
+            for k in _EXAM_SETTINGS:
+                value = row.get(k) if row.get(k) is not None else (rec or {}).get("settings", {}).get(k)
+                if value is not None:
+                    run["settings"][k] = value
+            detail = {k: row[k] for k in _EXAM_ROW_FIELDS if row.get(k) is not None}
+            if _row_trace(row, rec):
+                detail["has_trace"] = True
+            if not detail.get("passed"):
+                counts = _row_test_counts(row, rec)
+                if counts:
+                    detail["tests"] = counts
+            run["tasks"][row["task"]] = detail
+        for run in found.values():
+            run["tier"] = _exam_tier(run["model"], (run["engine"] or {}).get("name"))
+        if found:
+            suites.append({"id": name, "tasks": [{"id": t, **{k: (meta.get(t) or {}).get(k) for k in ("repo", "pr", "lang")},
+                                                  "title": (meta.get(t) or {}).get("pr_title") or (meta.get(t) or {}).get("title")} for t in tasks],
+                           "runs": list(found.values())})
+    _EXAMS_CACHE.update(sig=sig, suites=suites)
+    return dict(_EXAMS_CACHE)
+
+
+def _train_section() -> dict:
+    tm = dict(_read_train_state())
+    tm["lesson_filmstrip"] = _lesson_filmstrip(tm.get("current_lesson"), tm.get("dataset") or "")
+    return tm
+
+
+def _read_state_payload(wait: bool = False) -> dict:
+    """Build /api/state. Each part fails on its own, so one bad row or a dead provider can't blank the page."""
+    errors: dict[str, str] = {}
+    colab, runpod = _providers_state(wait)
+    with PROCS_LOCK:
+        managed = {
+            k: {"running": v["proc"].poll() is None, "pid": v["proc"].pid, "started_at": v["started_at"],
+                "exit": v["proc"].poll(), "endpoint": v.get("endpoint")}
+            for k, v in PROCS.items()
+        }
+    readers = {
+        "missing": _missing_tools, "rig": _read_local_rig, "compute": _compute_state, "harvest": _read_harvest_state,
+        "collect": _read_collect_state, "curate": _read_curate_state, "patch": _read_adapters_state,
+        "exam": lambda: _read_swe26_state(errors), "runs": _read_runs_state,
+    }
+    out = {"ts": time.time(), "colab": colab, "runpod": runpod, "managed": managed}
+    for name, read in readers.items():
+        out[name] = _section(errors, name, read, EMPTY_SECTIONS[name])
+    out["train"] = _section(errors, "train", _train_section, {**_new_train_metrics(), "lesson_filmstrip": None})
+    out["errors"] = errors
+    return out
 
 
 def _read_harvest_state() -> dict:
@@ -1176,6 +2354,149 @@ def _teacher_id(msg: dict) -> str:
     if isinstance(provider, str) and provider and not model.startswith(provider + "/"):
         return f"{provider}/{model}"
     return model
+
+
+_LOCAL_LLM_PROBE_CACHE: dict[tuple[str, str], tuple[float, dict | None]] = {}
+_CLOUD_PROXY_CACHE: dict[str, tuple[float, bool]] = {}
+_MODELS_YML_URL_CACHE: dict[str, tuple[int, str]] = {}
+
+
+def _worker_base_url(task_dir: pathlib.Path) -> str:
+    """Extract baseUrl from an active omp worker's models.yml (cached by mtime)."""
+    myml = task_dir / "state" / "home" / ".omp" / "agent" / "models.yml"
+    try:
+        st = myml.stat()
+    except OSError:
+        return ""
+    key = str(myml)
+    cached = _MODELS_YML_URL_CACHE.get(key)
+    if cached and cached[0] == st.st_mtime_ns:
+        return cached[1]
+    url = ""
+    try:
+        for ln in myml.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = re.match(r"^\s*baseUrl\s*:\s*['\"]?([^'\"\s#]+)['\"]?", ln)
+            if m:
+                url = m.group(1).strip()
+                break
+    except OSError:
+        pass
+    _MODELS_YML_URL_CACHE[key] = (st.st_mtime_ns, url)
+    return url
+
+
+def _probe_local_llm_speed(task_dir: pathlib.Path, worker_model: str = "") -> dict | None:
+    """Best-effort short-timeout probe of a local Basalt server's /metrics and /status."""
+    base_url = _worker_base_url(task_dir)
+    if not base_url:
+        return None
+    parsed = urllib.parse.urlparse(base_url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or host not in ("127.0.0.1", "localhost", "::1"):
+        return None
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    origin = f"{parsed.scheme}://{host}:{port}"
+    known = _CLOUD_PROXY_CACHE.get(origin)
+    if not known or time.time() > known[0]:
+        known = _CLOUD_PROXY_CACHE[origin] = (time.time() + 60, runs.cloud_provider(base_url) is not None)
+    if known[1]:
+        return None  # a cloud provider behind a local proxy has no speed to report, and the proxy logs every stray request
+    expected_model = worker_model.split("/", 1)[1] if "/" in worker_model else worker_model
+    cache_key = (origin, expected_model.lower())
+    now = time.time()
+    cached = _LOCAL_LLM_PROBE_CACHE.get(cache_key)
+    if cached and now < cached[0]:
+        return dict(cached[1]) if cached[1] is not None else None
+
+    def _get_json(path: str) -> dict | None:
+        conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+        conn = conn_cls(host, port, timeout=0.4)
+        try:
+            conn.request("GET", path, headers={"Accept": "application/json"})
+            resp = conn.getresponse()
+            if resp.status != 200:
+                return None
+            raw = resp.read(262144)
+            obj = json.loads(raw.decode("utf-8", errors="replace"))
+            return obj if isinstance(obj, dict) else None
+        except Exception:
+            return None
+        finally:
+            conn.close()
+
+    metrics = _get_json("/metrics")
+    status = _get_json("/status")
+    if not metrics and not status:
+        _LOCAL_LLM_PROBE_CACHE[cache_key] = (now + 5.0, None)
+        return None
+
+    srv_model = ""
+    if isinstance(metrics, dict) and isinstance(metrics.get("engine"), dict):
+        srv_model = str(metrics["engine"].get("model") or "")
+    if not srv_model and isinstance(status, dict):
+        srv_model = str(status.get("model") or "")
+    if expected_model and srv_model and expected_model.lower() != srv_model.lower():
+        _LOCAL_LLM_PROBE_CACHE[cache_key] = (now + 2.0, None)
+        return None
+
+    live_tok_s: float | None = None
+    mean_tok_s: float | None = None
+    last_tok_s: float | None = None
+    prefill_tok_s: float | None = None
+    srv_phase = ""
+
+    if isinstance(status, dict):
+        for k in ("tokens_per_s", "tok_s"):
+            v = status.get(k)
+            if isinstance(v, (int, float)) and v > 0:
+                live_tok_s = float(v)
+                break
+        vm = status.get("tokens_per_s_mean")
+        if isinstance(vm, (int, float)) and vm > 0:
+            mean_tok_s = float(vm)
+        if status.get("phase"):
+            srv_phase = str(status["phase"])
+
+    if isinstance(metrics, dict):
+        lv = metrics.get("live") if isinstance(metrics.get("live"), dict) else {}
+        if live_tok_s is None and isinstance(lv.get("tok_s"), (int, float)) and lv["tok_s"] > 0:
+            live_tok_s = float(lv["tok_s"])
+        if isinstance(lv.get("prefill_tok_s_mean"), (int, float)) and lv["prefill_tok_s_mean"] > 0:
+            prefill_tok_s = float(lv["prefill_tok_s_mean"])
+        if not srv_phase and lv.get("phase"):
+            srv_phase = str(lv["phase"])
+        reqs = metrics.get("requests") if isinstance(metrics.get("requests"), list) else []
+        tot_out = 0.0
+        tot_dec_s = 0.0
+        for r in reqs:
+            if not isinstance(r, dict):
+                continue
+            dt = r.get("decode_tok_s")
+            ot = r.get("output_tokens")
+            if isinstance(dt, (int, float)) and dt > 0:
+                if last_tok_s is None:
+                    last_tok_s = float(dt)
+                if isinstance(ot, (int, float)) and ot > 0:
+                    tot_out += float(ot)
+                    tot_dec_s += float(ot) / float(dt)
+        if mean_tok_s is None and tot_out > 0 and tot_dec_s > 0:
+            mean_tok_s = tot_out / tot_dec_s
+
+    if live_tok_s is None and mean_tok_s is None and last_tok_s is None:
+        _LOCAL_LLM_PROBE_CACHE[cache_key] = (now + 2.0, None)
+        return None
+
+    chosen = live_tok_s if live_tok_s is not None else (mean_tok_s if mean_tok_s is not None else last_tok_s)
+    res = {
+        "decode_tok_s": round(chosen, 1) if chosen is not None else None,
+        "decode_live": live_tok_s is not None,
+        "decode_mean_tok_s": round(mean_tok_s, 1) if mean_tok_s is not None else None,
+        "decode_last_tok_s": round(last_tok_s, 1) if last_tok_s is not None else None,
+        "prefill_tok_s": round(prefill_tok_s, 0) if prefill_tok_s is not None else None,
+        "server_phase": srv_phase or None,
+    }
+    _LOCAL_LLM_PROBE_CACHE[cache_key] = (now + 1.5, res)
+    return dict(res)
 
 
 def _scan_active_workers(manifest_tasks: dict | None = None, state_root: pathlib.Path | None = None) -> list[dict]:
@@ -1283,7 +2604,10 @@ def _scan_active_workers(manifest_tasks: dict | None = None, state_root: pathlib
                 effort = ""
             parts = tdir.name.split("_")
             lang = parts[1] if len(parts) > 2 else "?"
-            elapsed = int(now - tdir.stat().st_ctime)
+            elapsed = max(0, int(now - tdir.stat().st_ctime))
+            eff_tok_s = round(out_tok / elapsed, 1) if (out_tok > 0 and elapsed > 0) else None
+            probe = _probe_local_llm_speed(tdir, model) if state_root is not None else None  # exams only
+            live_tests = _probe_live_subtests(tdir, tdir.name, tools) if state_root is not None else None
             spec = mtasks.get(tdir.name) or {}
             repo_full = spec.get("repo") or ""
             repo_short = repo_full.split("/")[-1] if "/" in repo_full else repo_full
@@ -1300,10 +2624,18 @@ def _scan_active_workers(manifest_tasks: dict | None = None, state_root: pathlib
                 "turns": turns,
                 "tools": tools,
                 "out_tokens": out_tok,
+                "eff_tok_s": eff_tok_s,
+                "decode_tok_s": probe.get("decode_tok_s") if probe else None,
+                "decode_live": bool(probe.get("decode_live")) if probe else False,
+                "decode_mean_tok_s": probe.get("decode_mean_tok_s") if probe else None,
+                "decode_last_tok_s": probe.get("decode_last_tok_s") if probe else None,
+                "prefill_tok_s": probe.get("prefill_tok_s") if probe else None,
+                "server_phase": probe.get("server_phase") if probe else None,
+                "live_tests": live_tests,
                 "cost_usd": round(cost, 4),
                 "bytes": st.st_size,
                 "age_s": int(now - st.st_mtime),
-                "elapsed_s": max(0, elapsed),
+                "elapsed_s": elapsed,
                 "last_tool": last_tool,
                 "last_tool_args": last_tool_args,
                 "last_think": last_think,
@@ -1439,7 +2771,8 @@ def _read_curate_state() -> dict:
                 continue
             try:
                 rec = json.loads(ln)
-            except Exception:
+                rec["id"]
+            except (ValueError, KeyError, TypeError):
                 continue
             exported_cnt += 1
             lg = rec.get("lang", "?")
@@ -1511,16 +2844,13 @@ def _read_adapters_state() -> dict:
     }
 
 
-def _read_swe26_state() -> dict:
+def _read_swe26_state(errors: dict | None = None) -> dict:
+    errors = {} if errors is None else errors
     rows = _read_swe26_rows()
-    core_tasks = [
-        "swe26_sympy_cse",
-        "swe26_sympy_polycyclic",
-        "swe26_sympy_heurisch",
-        "swe26_nx_arborescence",
-        "swe26_mypy_narrow_lkv",
-        "swe26_django_annot_transform",
-    ]
+    if SWE26_BAD_ROWS:
+        n = SWE26_BAD_ROWS
+        errors["exam.rows"] = f"Skipped {n} result row{'s' if n > 1 else ''} with no readable model, run, and task"
+    core_tasks = SWE26_CORE_TASKS
     by_run: dict[tuple[str, str], list[dict]] = {}
     for r in rows:
         by_run.setdefault((r["model"], r["run"]), []).append(r)
@@ -1549,13 +2879,9 @@ def _read_swe26_state() -> dict:
             continue
         cases = by_t.values()
         solved = sum(bool(r["passed"]) for r in cases)
-        tier = "LOCAL"
-        # The teacher may appear in a local student's adapter suffix.
-        family = model.lower().split("-", 1)[0]
-        if family in ("claude", "gpt", "gemini", "fable", "astra", "neon"):
-            tier = "FRONTIER"
-        elif family in ("kimi", "deepseek"):
-            tier = "OPEN"
+        tier = _exam_tier(model)
+        out_tok_sum = sum(int(r["out_tokens"]) for r in cases) if all(r.get("out_tokens") is not None for r in cases) else None
+        secs_sum = sum(int(r.get("secs") or 0) for r in cases)
         board.append({
             "model": model,
             "run": run,
@@ -1565,18 +2891,22 @@ def _read_swe26_state() -> dict:
             "total": len(core_tasks),
             "turns": sum(int(r.get("turns") or 0) for r in cases),
             "tools": sum(int(r.get("tools") or 0) for r in cases),
-            "out_tokens": sum(int(r["out_tokens"]) for r in cases) if all(r.get("out_tokens") is not None for r in cases) else None,
-            "secs": sum(int(r.get("secs") or 0) for r in cases),
+            "out_tokens": out_tok_sum,
+            "secs": secs_sum,
+            "tok_s": round(out_tok_sum / secs_sum, 1) if (out_tok_sum is not None and secs_sum > 0) else None,
             "cost_usd": round(sum(float(r["cost_usd"]) for r in cases), 2) if all(r.get("cost_usd") is not None for r in cases) else None,
             "tasks": {t: bool(by_t[t]["passed"]) for t in core_tasks},
         })
     board.sort(key=lambda x: (-x["solved"], -(x["aa"] or 0), x["out_tokens"] if x["out_tokens"] is not None else math.inf))
+    exams = _read_exams()
     return {
         "core_tasks": core_tasks,
         "leaderboard": board,
-        "live": _read_swe26_live_state(rows, core_tasks),
-        "validation": _read_validation_state(),
-        "sregym": _read_sregym_state(),
+        "suites_sig": exams["sig"],
+        "suites": [{"id": s["id"], "tasks": len(s["tasks"]), "runs": len(s["runs"])} for s in exams["suites"]],
+        "live": _section(errors, "exam.live", lambda: _read_swe26_live_state(rows, core_tasks), None),
+        "validation": _section(errors, "exam.validation", _read_validation_state, None),
+        "sregym": _section(errors, "exam.sregym", _read_sregym_state, None),
     }
 
 
@@ -1672,7 +3002,7 @@ def _read_swe26_task_fallback(task_dir: pathlib.Path) -> dict | None:
         passed = int(m_score.group(2)) > 0 and int(m_score.group(1)) >= int(m_score.group(2))
     else:
         return None
-    turns = tools = 0
+    turns = tools = out_tok = 0
     first_ts: float | None = None
     if js > 0:
         try:
@@ -1690,6 +3020,12 @@ def _read_swe26_task_fallback(task_dir: pathlib.Path) -> dict | None:
                             pass
                     if '"turn_end"' in ln:
                         turns += 1
+                        try:
+                            ev = json.loads(ln)
+                            if ev.get("type") == "turn_end":
+                                out_tok += int(((ev.get("message") or {}).get("usage") or {}).get("output") or 0)
+                        except Exception:
+                            pass
                     elif '"tool_execution_start"' in ln:
                         tools += 1
         except OSError:
@@ -1703,6 +3039,7 @@ def _read_swe26_task_fallback(task_dir: pathlib.Path) -> dict | None:
         "passed": passed,
         "turns": turns or None,
         "tools": tools or None,
+        "out_tokens": out_tok or None,
         "secs": secs,
         "timed_out": False,
     }
@@ -1710,33 +3047,56 @@ def _read_swe26_task_fallback(task_dir: pathlib.Path) -> dict | None:
     return dict(rec)
 
 
-def _resolve_swe26_run_dir(model: str, run: str, active_worker: dict | None) -> str:
+def _resolve_swe26_run_dir(model: str, run: str, active_worker: dict | None, root: pathlib.Path = SWE26_STATE_ROOT) -> str:
     if active_worker and active_worker.get("run"):
         return str(active_worker["run"])
     if model and run:
         cand = f"{model}_{run}"
-        if (SWE26_STATE_ROOT / cand).is_dir():
+        if (root / cand).is_dir():
             return cand
-    if run and SWE26_STATE_ROOT.is_dir():
+    if run and root.is_dir():
         suffix = "_" + run
-        matches = [d for d in SWE26_STATE_ROOT.iterdir() if d.is_dir() and d.name.endswith(suffix)]
+        matches = [d for d in root.iterdir() if d.is_dir() and d.name.endswith(suffix)]
         if matches:
             matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
             return matches[0].name
     return f"{model}_{run}"
 
 
+def _swe26_processes() -> list[tuple[dict, int, list[str]]]:
+    """Running swe26/run.sh processes as (process, index of run.sh, argv), the one to show first."""
+    found = [(p, *parsed) for p in _proc_running("swe26/run.sh") if (parsed := _parse_swe26_run_proc(p)) is not None]
+    # Prefer the deepest matching child process (not a parent of another matching process), highest PID first
+    parent_pids = {p.get("ppid") for p, _, _ in found}
+    found.sort(key=lambda item: (item[0].get("pid") in parent_pids, -(item[0].get("pid") or 0)))
+    return found
+
+
+def _swe26_run_env(pid: int, name: str) -> str:
+    """A path setting of a running exam. A relative one is relative to where the run was started."""
+    value = _read_proc_env_var(pid, name)
+    return str((_read_proc_cwd(pid) or HERE) / value) if value else ""
+
+
+def _exam_roots() -> list[pathlib.Path]:
+    """Folders with exam sessions: the default one, and wherever running and recorded runs keep theirs."""
+    live = [_swe26_run_env(int(p["pid"]), "SWE26_OUT_ROOT") for p, _, _ in _swe26_processes()]
+    recorded = [os.path.dirname(r["out_dir"]) for r in runs.load_all() if r["kind"] == "exam" and r["out_dir"]]
+    return [pathlib.Path(p) for p in dict.fromkeys([str(SWE26_STATE_ROOT), *live, *recorded]) if p]
+
+
 def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | None:
     """Detect active or partial 6-bug swe26 final-exam runs from swe26/run.sh + SWE26_STATE_ROOT + results.jsonl."""
-    raw_swe_procs = _proc_running("swe26/run.sh")
-    swe_parsed: list[tuple[dict, int, list[str]]] = []
-    for p in raw_swe_procs:
-        parsed = _parse_swe26_run_proc(p)
-        if parsed is not None:
-            swe_parsed.append((p, parsed[0], parsed[1]))
-    # Prefer the deepest matching child process (not a parent of another matching process), highest PID first
-    parent_pids = {p.get("ppid") for p, _, _ in swe_parsed}
-    swe_parsed.sort(key=lambda item: (item[0].get("pid") in parent_pids, -(item[0].get("pid") or 0)))
+    swe_parsed = _swe26_processes()
+    root, own_label = SWE26_STATE_ROOT, ""
+    if swe_parsed:
+        # A run can send its work and results elsewhere. Its own environment says where.
+        pid = int(swe_parsed[0][0]["pid"])
+        own_label = _read_proc_env_var(pid, "SWE26_MODEL_LABEL")
+        root = pathlib.Path(_swe26_run_env(pid, "SWE26_OUT_ROOT") or root)
+        own_results = _swe26_run_env(pid, "SWE26_RESULTS")
+        if own_results and pathlib.Path(own_results) not in _swe26_results_paths():
+            rows = [*rows, *runs.read_jsonl(own_results)]
 
     swe_meta: dict[str, dict] = {}
     if SWE26_MANIFEST_PATH.exists():
@@ -1752,7 +3112,7 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
         except Exception:
             pass
 
-    active_workers = _scan_active_workers(swe_meta, state_root=SWE26_STATE_ROOT)
+    active_workers = _scan_active_workers(swe_meta, state_root=root)
 
     # Group swe26/results.jsonl rows by (model, run), latest entry per task wins
     by_run: dict[tuple[str, str], dict[str, dict]] = {}
@@ -1776,10 +3136,7 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
         proc, ridx, toks = swe_parsed[0]
         proc_etime = proc.get("etime") or ""
         rest = toks[ridx + 1:]
-        if len(rest) >= 1 and rest[0] != "auto":
-            proc_model = rest[0]
-        elif proc.get("pid"):
-            proc_model = _read_proc_env_var(int(proc["pid"]), "SWE26_MODEL_LABEL")
+        proc_model = own_label or (rest[0] if rest and rest[0] != "auto" else "")
         if len(rest) >= 2:
             proc_run = rest[1]
         if len(rest) >= 3:
@@ -1789,6 +3146,10 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
                     proc_tasks.append(t)
                     seen_t.add(t)
 
+    # Exams can run side by side in one folder. Show the activity of the run that is named here, not of its neighbor.
+    if proc_run:
+        active_workers = [w for w in active_workers if str(w.get("run") or "").endswith("_" + proc_run)]
+    others = [toks[ridx + 2] for _, ridx, toks in swe_parsed if len(toks) > ridx + 2 and toks[ridx + 2] != proc_run]
     active_worker = active_workers[0] if active_workers else None
     is_active = bool(swe_parsed or active_worker)
 
@@ -1829,21 +3190,44 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
     focus_map = by_run.get(focus_key, {})
     task_order = list(proc_tasks) if proc_tasks else list(core_tasks)
 
-    # Pick best completed 6/6 baseline of the same family (prefer baseline/vanilla)
-    family = (focus_key[0] or "").lower().split("-", 1)[0]
+    # Pick best completed 6/6 baseline:
+    # 1) Most recent prior run of the exact same model
+    # 2) Highest-scoring same-family baseline/vanilla/stock run
+    # 3) Highest-scoring same-family run (e.g. best muse-glimmer 5/6)
+    # 4) Highest-scoring local run, else highest-scoring run overall
+    focus_model_l = (focus_key[0] or "").lower()
+    family = focus_model_l.split("-", 1)[0]
     complete_keys = [
         k for k in run_order
         if k != focus_key and all(t in by_run[k] and by_run[k][t].get("passed") is not None for t in core_tasks)
     ]
+
+    def _solved_cnt(k: tuple[str, str]) -> int:
+        return sum(1 for t in core_tasks if by_run[k].get(t, {}).get("passed"))
+
+    def _pick_best(cands: list[tuple[str, str]], prefer_recent: bool = False) -> tuple[str, str] | None:
+        if not cands:
+            return None
+        if prefer_recent:
+            return cands[-1]
+        return max(enumerate(cands), key=lambda item: (_solved_cnt(item[1]), item[0]))[1]
+
+    same_model = [k for k in complete_keys if focus_model_l and k[0].lower() == focus_model_l]
+    same_family = [k for k in complete_keys if family and (k[0].lower() == family or k[0].lower().startswith(family + "-"))]
+    same_family_base = [k for k in same_family if any(w in (k[0] + " " + k[1]).lower() for w in ("baseline", "vanilla", "stock"))]
+    non_local = ("claude", "gpt", "gemini", "fable", "astra", "neon", "kimi", "deepseek")
+    local_runs = [k for k in complete_keys if k[0].lower().split("-", 1)[0] not in non_local]
     base_key = (
-        next((k for k in reversed(complete_keys) if family and k[0].lower().startswith(family + "-") and any(w in (k[0] + " " + k[1]).lower() for w in ("baseline", "vanilla"))), None)
-        or next((k for k in reversed(complete_keys) if any(w in (k[0] + " " + k[1]).lower() for w in ("baseline", "vanilla"))), None)
-        or (complete_keys[-1] if complete_keys else None)
+        _pick_best(same_model, prefer_recent=True)
+        or _pick_best(same_family_base)
+        or _pick_best(same_family)
+        or _pick_best(local_runs)
+        or _pick_best(complete_keys)
     )
     base_map = by_run.get(base_key, {}) if base_key else {}
 
     active_tid = active_worker["task"] if active_worker else ""
-    run_dir_name = _resolve_swe26_run_dir(focus_key[0], focus_key[1], active_worker)
+    run_dir_name = _resolve_swe26_run_dir(focus_key[0], focus_key[1], active_worker, root)
     task_rows = []
     passed_cnt = 0
     failed_cnt = 0
@@ -1851,7 +3235,7 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
     for tid in task_order:
         rec = focus_map.get(tid)
         if (not rec or rec.get("passed") is None) and not (is_active and tid == active_tid):
-            fb = _read_swe26_task_fallback(SWE26_STATE_ROOT / run_dir_name / tid)
+            fb = _read_swe26_task_fallback(root / run_dir_name / tid)
             if fb is not None:
                 rec = fb
         brec = base_map.get(tid)
@@ -1870,16 +3254,28 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
             st = "running"
         else:
             st = "queued"
-        trace_path = SWE26_STATE_ROOT / run_dir_name / tid / "stdout.jsonl"
+        trace_path = root / run_dir_name / tid / "stdout.jsonl"
+        t_secs = rec.get("secs") if rec else (active_worker["elapsed_s"] if st == "running" and active_worker else None)
+        t_out = rec.get("out_tokens") if rec else (active_worker["out_tokens"] if st == "running" and active_worker else None)
+        t_eff = round(float(t_out) / float(t_secs), 1) if (t_out and t_secs and float(t_secs) > 0) else None
+        t_tests = None
+        if st == "fail" and rec:
+            t_tests = _row_test_counts({**rec, "task": tid, "workdir": str(root / run_dir_name / tid)})
         task_rows.append({
             "id": tid,
             "repo": repo_short,
             "pr": spec.get("pr"),
             "title": (spec.get("title") or tid)[:96],
             "status": st,
-            "secs": rec.get("secs") if rec else (active_worker["elapsed_s"] if st == "running" and active_worker else None),
+            "secs": t_secs,
             "turns": rec.get("turns") if rec else (active_worker["turns"] if st == "running" and active_worker else None),
             "tools": rec.get("tools") if rec else (active_worker["tools"] if st == "running" and active_worker else None),
+            "out_tokens": t_out,
+            "tok_s": t_eff,
+            "decode_tok_s": active_worker.get("decode_tok_s") if (st == "running" and active_worker) else None,
+            "decode_live": bool(active_worker.get("decode_live")) if (st == "running" and active_worker) else False,
+            "live_tests": active_worker.get("live_tests") if (st == "running" and active_worker) else None,
+            "tests": t_tests,
             "timed_out": bool(rec.get("timed_out")) if rec else False,
             "baseline_passed": bool(brec.get("passed")) if brec else None,
             "has_trace": bool(rec and trace_path.exists()),
@@ -1891,6 +3287,7 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
         "log_prefix": "exam",
         "model": focus_key[0] or (active_worker.get("model") if active_worker else ""),
         "run": focus_key[1],
+        "others": sorted(set(others)),  # exams running at the same time
         "etime": proc_etime,
         "total": len(task_order),
         "done": passed_cnt + failed_cnt,
@@ -1995,15 +3392,22 @@ def _read_validation_state() -> dict | None:
             st = "running"
         else:
             st = "queued"
+        t_secs = rec.get("secs") if rec else (active_worker["elapsed_s"] if st == "running" and active_worker else None)
+        t_out = rec.get("out_tokens") if rec else (active_worker["out_tokens"] if st == "running" and active_worker else None)
+        t_eff = round(float(t_out) / float(t_secs), 1) if (t_out and t_secs and float(t_secs) > 0) else None
         task_rows.append({
             "id": tid,
             "repo": repo_short,
             "pr": spec.get("pr"),
             "title": (spec.get("title") or tid)[:96],
             "status": st,
-            "secs": rec.get("secs") if rec else (active_worker["elapsed_s"] if st == "running" and active_worker else None),
+            "secs": t_secs,
             "turns": rec.get("turns") if rec else (active_worker["turns"] if st == "running" and active_worker else None),
             "tools": rec.get("tools") if rec else (active_worker["tools"] if st == "running" and active_worker else None),
+            "out_tokens": t_out,
+            "tok_s": t_eff,
+            "decode_tok_s": active_worker.get("decode_tok_s") if (st == "running" and active_worker) else None,
+            "decode_live": bool(active_worker.get("decode_live")) if (st == "running" and active_worker) else False,
             "timed_out": bool(rec.get("timed_out")) if rec else False,
             "baseline_passed": bool(brec.get("passed")) if brec else None,
             "has_trace": bool(rec and rec.get("workdir")),
@@ -3161,12 +4565,69 @@ def _read_sregym_state() -> dict:
     }
 
 
+def _local_gpu_process(pid: int, active: dict) -> dict:
+    """Match a worker to the nearest recorded ancestor. Never expose a full command line."""
+    app = {"pid": pid, "name": "Unknown process"}
+    parent = pid
+    for _ in range(12):
+        if parent <= 1:
+            break
+        proc = pathlib.Path("/proc") / str(parent)
+        try:
+            stat = (proc / "stat").read_text(errors="replace")
+            name = stat.split("(", 1)[1].rsplit(")", 1)[0]
+            if parent == pid:
+                app["name"] = runs.redact(name)
+            if name.startswith("python") and "script" not in app:
+                try:
+                    with (proc / "cmdline").open("rb") as stream:
+                        args = stream.read(4096).split(b"\0")[1:]
+                    for arg in args:
+                        if arg in (b"-c", b"-m") or not arg.startswith(b"-"):
+                            base = pathlib.Path(os.fsdecode(arg)).name
+                            if re.fullmatch(r"[\w.-]{1,100}\.py", base):
+                                app["script"] = runs.redact(base)
+                            break
+                except OSError:
+                    pass
+            record = active.get(parent)
+            if record and runs.is_alive(record["process"]):
+                app["run_id"] = record["id"]
+                break
+            parent = int(stat.rsplit(")", 1)[1].split()[1])
+        except (OSError, IndexError, ValueError):
+            break
+    return app
+
+
+def _gpu_processes(devices: dict) -> None:
+    # nvidia-smi's process_name may contain every command argument. Read the short name from proc instead.
+    result = subprocess.run(
+        ["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_gpu_memory", "--format=csv,noheader,nounits"],
+        capture_output=True, text=True, timeout=3,
+    )
+    if result.returncode:
+        return
+    active = {r["process"]["pid"]: r for r in runs.load_all() if r["status"] == "running" and r.get("process")}
+    for gpu in devices.values():
+        gpu["apps"] = []
+    for line in result.stdout.splitlines():
+        fields = [s.strip() for s in line.split(",")]
+        if len(fields) != 3 or fields[0] not in devices or not fields[1].isdigit():
+            continue
+        app = _local_gpu_process(int(fields[1]), active)
+        app["vram_mb"] = int(fields[2]) if fields[2].isdigit() else None
+        devices[fields[0]]["apps"].append(app)
+    for gpu in devices.values():
+        gpu["apps"].sort(key=lambda a: ("run_id" not in a, -int(a["vram_mb"] or 0), a["pid"]))
+
+
 def _read_local_rig() -> dict:
     gpu = None
-    gpus = []
+    gpus, devices = [], {}
     try:
         p = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu,index,uuid", "--format=csv,noheader,nounits"],
             capture_output=True, text=True, timeout=3,
         )
         if p.returncode == 0 and p.stdout.strip():
@@ -3180,9 +4641,14 @@ def _read_local_rig() -> dict:
                         "util": int(float(parts[3])),
                         "temp": int(round(float(parts[4]))),
                     })
+                    if len(parts) >= 7:
+                        gpus[-1]["index"] = int(parts[5])
+                        devices[parts[6]] = gpus[-1]
             if gpus:
                 # Prefer primary inference GPU (highest VRAM, e.g. RTX 5070 Ti)
                 gpu = max(gpus, key=lambda g: g["vram_total_mb"])
+            if devices:
+                _gpu_processes(devices)
     except Exception:
         pass
     mem_used_gb = mem_tot_gb = 0.0
@@ -3374,7 +4840,13 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "", suite: str 
                 msgs.append({"role": "tool", "name": m.get("toolName"), "tool_call_id": m.get("toolCallId"), "content": txt[:6000]})
         return {"source": "raw_workdir", "meta": meta, "record": {"id": task_id, "lang": meta.get("lang") or "python", "messages": msgs}}
 
-    swe26_paths = set(_swe26_results_paths())
+    if run:
+        for rec in _exam_records():
+            for r in runs.read_rows(rec):
+                if r["task"] in (task_id, base_id) and r.get("run") == run and model in ("", r.get("model")):
+                    j = _row_trace(r, rec)
+                    if j is not None:
+                        return _parse_stdout_trace(j, r)
     for res_path in (*reversed(_swe26_results_paths()), VAL_RESULTS_PATH, TRAIN_RESULTS_PATH):
         if not res_path.exists():
             continue
@@ -3388,15 +4860,7 @@ def _read_trace_detail(task_id: str, run: str = "", model: str = "", suite: str 
             if (run and r.get("run") != run) or (model and r.get("model") != model):
                 continue
             if r.get("task") in (task_id, base_id):
-                j = None
-                if r.get("workdir"):
-                    cand = pathlib.Path(r["workdir"]) / "stdout.jsonl"
-                    if cand.exists():
-                        j = cand
-                elif res_path in swe26_paths and r.get("model") and r.get("run"):
-                    cand = SWE26_STATE_ROOT / f"{r['model']}_{r['run']}" / r["task"] / "stdout.jsonl"
-                    if cand.exists():
-                        j = cand
+                j = _row_trace(r)
                 if j is not None:
                     return _parse_stdout_trace(j, r)
     if run:
@@ -3618,7 +5082,23 @@ def _lesson_filmstrip(task_id: str | None, ds_name: str = "") -> dict | None:
     return result
 
 
-def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict | None = None, on_line=None, on_exit=None) -> dict:
+def _open_record(fields: dict, cmd: list[str], pid: int) -> tuple[str | None, object]:
+    """Record a job KILN started. Returns the run id and its log, or nothing: a full disk must not stop the job."""
+    try:
+        run_id = runs.create(**fields, source="kiln", command=shlex.join(cmd), process=runs.process_identity(pid))["id"]
+        log = runs.runs_dir() / run_id / "run.log"
+        fh = open(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8")
+        runs.update(run_id, log=str(log))
+    except (OSError, ValueError) as exc:
+        print(f"[runs] could not record {fields.get('name')}: {type(exc).__name__}: {exc}", flush=True)
+        return None, None
+    print(f"[runs] recording {run_id}", flush=True)
+    return run_id, fh
+
+
+def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict | None = None, on_line=None, on_exit=None,
+                   record: dict | None = None) -> dict:
+    """Start a background job. `record` describes it for the run history: kind, name, model, settings, and so on."""
     with PROCS_LOCK:
         prev = PROCS.get(name)
         if prev and prev["proc"].poll() is None:
@@ -3641,6 +5121,7 @@ def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict 
             env=env or dict(os.environ),
         )
         PROCS[name] = {"proc": proc, "log_path": str(log_path), "started_at": time.time(), "cmd": " ".join(cmd)}
+    run_id, run_log = _open_record(record, cmd, proc.pid) if record else (None, None)
 
     def _pump():
         try:
@@ -3648,6 +5129,9 @@ def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict 
             for line in proc.stdout:
                 lf.write(line)
                 lf.flush()
+                if run_log:
+                    run_log.write(line)
+                    run_log.flush()
                 if on_line:
                     try:
                         on_line(line)
@@ -3656,6 +5140,12 @@ def _start_managed(name: str, cmd: list[str], log_path: pathlib.Path, env: dict 
         finally:
             rc = proc.wait()
             lf.close()
+            if run_id:
+                run_log.close()
+                try:
+                    print(f"[runs] {run_id} {runs.finish(run_id, rc)['status']} (exit {rc})", flush=True)
+                except (OSError, ValueError) as exc:
+                    print(f"[runs] could not close {run_id}: {type(exc).__name__}: {exc}", flush=True)
             if on_exit:
                 try:
                     on_exit(rc)
@@ -3712,6 +5202,7 @@ def _request_runpod(body: dict) -> dict:
     ]
     if body.get("name"):
         cmd += ["--name", str(body["name"])]
+    env = {**os.environ, "KILN_RUN_ID": body["run_id"]} if body.get("run_id") else None
 
     def on_line(line: str) -> None:
         if line.startswith("REQ_OK "):
@@ -3726,7 +5217,7 @@ def _request_runpod(body: dict) -> dict:
         elif "SSH_READY!" in line or line.startswith("RUNPOD_READY "):
             _refresh_runpod_cache(force=True)
 
-    return _start_managed("runpod_vm", cmd, LOGS_DIR / "runpod-vm.log", on_line=on_line,
+    return _start_managed("runpod_vm", cmd, LOGS_DIR / "runpod-vm.log", env=env, on_line=on_line,
                           on_exit=lambda rc: _refresh_runpod_cache(force=True))
 
 
@@ -3832,7 +5323,10 @@ def _launch_runpod_training(cfg: dict, rp_state: dict | None = None) -> dict:
             _save_state(TRAIN_HISTORY, TRAIN_METRICS)
         _refresh_runpod_cache(force=True)
 
-    return _start_managed("runpod_train", cmd, log_path, on_line=_on_line, on_exit=_on_exit)
+    return _start_managed("runpod_train", cmd, log_path, on_line=_on_line, on_exit=_on_exit, record={
+        "kind": "train", "name": run_tag, "model": base_model, "out_dir": str(out_local), "pod_id": pod["id"],
+        "settings": {"dataset": str(local_dataset), "max_seq_len": max_seq, "epochs": epochs, "lr": lr, "rank": rank,
+                     "alpha": alpha, "grad_accum": grad_accum, "rslora": rslora}})
 
 
 def _start_compute(path: str, body: dict) -> dict:
@@ -3845,6 +5339,12 @@ def _start_compute(path: str, body: dict) -> dict:
             return {"ok": False, "error": "Connect your RunPod API key first."}
         if rp.get("error"):
             return {"ok": False, "error": rp["error"]}
+        shortfall = _runpod_shortfall(body, rp)
+        if shortfall:
+            allowed = body.get("allow_low_balance") is True
+            print(f"[runpod] launch {'allowed' if allowed else 'refused'}: {shortfall}", flush=True)
+            if not allowed:
+                return {"ok": False, "error": shortfall, "needs": "allow_low_balance"}
         return _request_runpod(body)
 
     if path == "/api/train/start" and body.get("backend") == "runpod":
@@ -4040,7 +5540,10 @@ echo "=== G4 FOUNDRY JOB COMPLETE ==="
                 TRAIN_METRICS["status"] = "completed" if rc == 0 else "error"
             _save_state(TRAIN_HISTORY, TRAIN_METRICS)
 
-    return _start_managed("g4_train", [str(runner)], log_path, on_line=_on_line, on_exit=_on_exit)
+    return _start_managed("g4_train", [str(runner)], log_path, on_line=_on_line, on_exit=_on_exit, record={
+        "kind": "train", "name": run_tag, "model": base_model, "out_dir": str(out_local),
+        "settings": {"dataset": str(local_dataset), "max_seq_len": max_seq, "epochs": epochs, "lr": lr, "rank": rank,
+                     "alpha": alpha, "grad_accum": grad_accum, "rslora": rslora}})
 
 
 _MICRO_LESSON = re.compile(r"\bMICRO\s.*?\bstep=\s*(\d+)/\d+\s+lesson=(\S+)")
@@ -4064,6 +5567,9 @@ def _lesson_steps(path: pathlib.Path | None, lesson_id: str) -> list[int]:
 
 
 def _resolve_log_source(source: str) -> pathlib.Path | None:
+    if source.startswith("run:"):
+        rec = runs.load(source[4:])
+        return _run_log(rec) if rec else None
     if source == "harvest":
         # Check UI harvest log first, then optional external task log glob
         ui_log = LOGS_DIR / "harvest.log"
@@ -4126,14 +5632,10 @@ def _resolve_log_source(source: str) -> pathlib.Path | None:
             if f"{w['run']}/{w['task']}" == tid:
                 return pathlib.Path(w["stdout_path"])
     if source.startswith("exam:"):
-        tid = source.split(":", 1)[1]
-        for w in _scan_active_workers(state_root=SWE26_STATE_ROOT):
-            if f"{w['run']}/{w['task']}" == tid:
-                return pathlib.Path(w["stdout_path"])
-        if "/" in tid:
-            run_seg, task_seg = tid.split("/", 1)
-            cand = SWE26_STATE_ROOT / run_seg / task_seg / "stdout.jsonl"
-            if cand.exists() and SWE26_STATE_ROOT in cand.resolve().parents:
+        run_seg, _, task_seg = source.split(":", 1)[1].partition("/")
+        for root in _exam_roots():
+            cand = root / run_seg / task_seg / "stdout.jsonl"
+            if run_seg and task_seg and cand.exists() and root.resolve() in cand.resolve().parents:
                 return cand
     if source.startswith("val:"):
         tid = source.split(":", 1)[1]
@@ -4281,7 +5783,9 @@ def _format_raw_tail(path: pathlib.Path, source: str, max_lines: int = 80) -> li
             return []
         return out[-max_lines:]
     else:
-        raw = path.read_bytes()[-65536:].decode("utf-8", errors="replace").replace("\r", "\n")
+        with path.open("rb") as stream:
+            stream.seek(max(0, path.stat().st_size - 65536))
+            raw = stream.read(65536).decode("utf-8", errors="replace").replace("\r", "\n")
         raw_lines = [l.strip() for l in raw.splitlines() if l.strip() and not any(x in l for x in ("Receiving objects:", "Resolving deltas:", "Counting objects:", "Compressing objects:"))]
         lines = []
         for l in raw_lines:
@@ -4291,7 +5795,7 @@ def _format_raw_tail(path: pathlib.Path, source: str, max_lines: int = 80) -> li
             else:
                 lines.append(l)
         for l in lines[-max_lines:]:
-            l = runpod_gpu.KEY_REDACT_RE.sub("[redacted]", l)
+            l = runs.redact(l)
             kind = "log"
             if ("VERIFIED" in l or "PASS" in l or "OK 200" in l or "ADAPTER_READY" in l
                     or l.startswith("[SAVED]") or l.startswith("[colab]")
@@ -4329,6 +5833,12 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _calling_run(self) -> str | None:
+        """The run whose process sent this request, when `kiln run` started it."""
+        pid = runs.socket_owner(self.client_address[1], listening=False)
+        run_id = runs.process_env(pid, "KILN_RUN_ID") if pid else None
+        return run_id if run_id and runs.load(run_id) else None
+
     def _trusted_host(self) -> bool:
         address, port = self.connection.getsockname()[:2]
         hosts = {address}
@@ -4336,7 +5846,23 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             hosts.add("localhost")
         return self.headers.get("Host") in {f"{host}:{port}" for host in hosts}
 
+    def _answer(self, handle):
+        """Run one request. An unexpected error becomes a 500 with its name, not a dropped connection."""
+        try:
+            handle()
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the browser left
+        except Exception as exc:
+            print(f"[http] {self.command} {self.path.split('?')[0]} failed\n{traceback.format_exc()}", flush=True)
+            self._json(500, {"ok": False, "error": f"KILN hit an unexpected error ({type(exc).__name__}). See the service log."})
+
     def do_GET(self):
+        self._answer(self._get)
+
+    def do_POST(self):
+        self._answer(self._post)
+
+    def _get(self):
         if not self._trusted_host():
             return self._json(403, {"error": "Use the console's local address"})
         parsed = urllib.parse.urlsplit(self.path)
@@ -4356,40 +5882,22 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/state":
-            force_colab = qs.get("force_colab", ["0"])[0] == "1"
-            if force_colab:
-                box: dict = {}
-                t_c = threading.Thread(target=lambda: box.__setitem__("colab", _refresh_colab_cache(force=True)))
-                t_r = threading.Thread(target=lambda: box.__setitem__("runpod", _refresh_runpod_cache(force=True)))
-                t_c.start(); t_r.start(); t_c.join(); t_r.join()
-                colab_st = box.get("colab") or _refresh_colab_cache(force=False)
-                runpod_st = box.get("runpod") or _refresh_runpod_cache(force=False)
-            else:
-                colab_st = _refresh_colab_cache(force=False)
-                runpod_st = _refresh_runpod_cache(force=False)
-            tm = dict(_read_train_state())
-            tm["lesson_filmstrip"] = _lesson_filmstrip(tm.get("current_lesson"), tm.get("dataset") or "")
-            with PROCS_LOCK:
-                managed = {
-                    k: {"running": v["proc"].poll() is None, "pid": v["proc"].pid, "started_at": v["started_at"],
-                        "exit": v["proc"].poll(), "endpoint": v.get("endpoint")}
-                    for k, v in PROCS.items()
-                }
-            self._json(200, {
-                "ts": time.time(),
-                "missing": _missing_tools(),
-                "rig": _read_local_rig(),
-                "colab": colab_st,
-                "runpod": runpod_st,
-                "compute": _compute_state(),
-                "harvest": _read_harvest_state(),
-                "collect": _read_collect_state(),
-                "curate": _read_curate_state(),
-                "train": tm,
-                "patch": _read_adapters_state(),
-                "exam": _read_swe26_state(),
-                "managed": managed,
-            })
+            # `refresh=1` is what scripts send, `force_colab=1` what the page sends. Both ask for a live check.
+            wait = any(qs.get(k, ["0"])[0] == "1" for k in ("refresh", "force_colab"))
+            self._json(200, _read_state_payload(wait))
+            return
+
+        if path == "/api/exams":
+            self._json(200, _read_exams())
+            return
+
+        if path == "/api/runs":
+            self._json(200, {**_read_runs_state(), "runs": [_run_view(r) for r in runs.load_all()]})
+            return
+
+        if path.startswith("/api/runs/"):
+            detail = _run_detail(urllib.parse.unquote(path[len("/api/runs/"):]))
+            self._json(200 if detail else 404, detail or {"error": "No such run"})
             return
 
         if path == "/api/logs":
@@ -4439,7 +5947,7 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
 
         self._json(404, {"error": "not found"})
 
-    def do_POST(self):
+    def _post(self):
         if (not self._trusted_host() or self.headers.get("Origin") != "http://" + self.headers["Host"]
                 or self.headers.get("X-Kiln-Control") != "1"):
             return self._json(403, {"ok": False, "error": "Use the local KILN console"})
@@ -4497,7 +6005,8 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
                 "--per-repo", str(per_repo), "--min-lines", str(min_lines),
                 "--since", since, "--workers", str(workers),
             ]
-            self._json(200, _start_managed("harvest", cmd, LOGS_DIR / "harvest.log"))
+            self._json(200, _start_managed("harvest", cmd, LOGS_DIR / "harvest.log", record={
+                "kind": "harvest", "name": "harvest", "settings": {"per_repo": per_repo, "min_lines": min_lines, "since": since}}))
             return
 
         if path == "/api/harvest/stop":
@@ -4519,7 +6028,9 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             ]
             if "deepseek" in model.lower():
                 cmd += ["--cost-in", "0.08", "--cost-out", "0.24", "--cost-cache-read", "0.006", "--cost-cache-write", "0.08", "--strip-old-reasoning"]
-            self._json(200, _start_managed("collect", cmd, LOGS_DIR / "collect.log"))
+            self._json(200, _start_managed("collect", cmd, LOGS_DIR / "collect.log", record={
+                "kind": "collect", "name": run_name, "model": label, "results": [str(TRAIN_RESULTS_PATH)],
+                "settings": {"thinking": str(body.get("thinking") or "max"), "workers": workers, "budget_usd": budget}}))
             return
 
         if path == "/api/collect/stop":
@@ -4527,6 +6038,7 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path in ("/api/colab/request", "/api/colab/model", "/api/train/start", "/api/runpod/request"):
+            body["run_id"] = self._calling_run()  # never the caller's word for it
             with COMPUTE_LOCK:
                 result = _start_compute(path, body)
             return self._json(200 if result["ok"] else 409, result)
@@ -4534,6 +6046,7 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/runpod/key":
             if body.get("clear") is True:
                 removed = runpod_gpu.clear_api_key(STATE_DIR)
+                _forget_runpod_reading()
                 _refresh_runpod_cache(force=True)
                 self._json(200, {"ok": True, "configured": bool(runpod_gpu.resolve_api_key(STATE_DIR)[0]),
                                  "message": "Saved RunPod key cleared." if removed else "No saved RunPod key file to remove."})
@@ -4543,6 +6056,7 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             if code != 200 or not isinstance(resp, dict):
                 return self._json(401, {"ok": False, "error": f"RunPod rejected this API key (HTTP {code}). Check the token and permissions."})
             runpod_gpu.save_api_key(key, STATE_DIR)
+            _forget_runpod_reading()
             rp = _refresh_runpod_cache(force=True)
             self._json(200, {"ok": True, "configured": True,
                              "message": f"RunPod connected ({len(rp.get('pods') or [])} pod(s)). Key saved locally with 0600 permissions."})
@@ -4580,6 +6094,8 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             pod_id = str(body.get("pod_id") or "").strip()
             if pod_id:
                 ok, code, detail = runpod_gpu.terminate_pod(api_key, pod_id)
+                if ok:
+                    _mark_pods_gone([pod_id])
                 _refresh_runpod_cache(force=True)
                 if not ok:
                     return self._json(502, {"ok": False, "error": f"Failed to terminate pod {pod_id} (HTTP {code})."})
@@ -4587,12 +6103,17 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
                 return
             if body.get("all") is True:
                 rp = _refresh_runpod_cache(force=True)
-                ids = [p["id"] for p in (rp.get("pods") or []) if p.get("status") in ("RUNNING", "STARTING", "CREATED")]
+                if rp.get("error"):
+                    return self._json(502, {"ok": False, "error": f"KILN can't list your pods right now, so nothing was deleted. {rp['error']}"})
+                # A stopped pod can hold files someone kept on purpose, so deleting those takes its own flag.
+                states = runpod_gpu.ACTIVE_STATES + (runpod_gpu.STOPPED_STATES if body.get("include_stopped") is True else ())
+                ids = [p["id"] for p in rp["pods"] if p.get("status") in states]
                 failed_ids = []
                 for pid in ids:
                     ok, _code, _detail = runpod_gpu.terminate_pod(api_key, pid)
                     if not ok:
                         failed_ids.append(pid)
+                _mark_pods_gone([pid for pid in ids if pid not in failed_ids])
                 _refresh_runpod_cache(force=True)
                 if failed_ids:
                     return self._json(502, {"ok": False, "error": f"Could not terminate: {', '.join(failed_ids)}"})
@@ -4651,6 +6172,10 @@ class FoundryHandler(http.server.BaseHTTPRequestHandler):
             self._json(200, {"ok": True, "message": "Shutdown requested. Verify billing in Colab."})
             return
 
+        if path == "/api/runs/stop":
+            result = _stop_run(str(body.get("run") or ""))
+            return self._json(200 if result["ok"] else 409, result)
+
         if path == "/api/train/stop":
             with PROCS_LOCK:
                 rp_running = bool(PROCS.get("runpod_train") and PROCS["runpod_train"]["proc"].poll() is None)
@@ -4668,7 +6193,7 @@ def main() -> None:
     for stage, tools in _missing_tools().items():
         print(f"Setup required for {stage}: {', '.join(tools)}. See README.", file=sys.stderr)
 
-    # Warm Colab & RunPod caches and launch idle auto-stop watchdogs in background
+    # Take the first Colab and RunPod readings, then keep checking. The same loops stop idle GPUs.
     threading.Thread(target=_refresh_colab_cache, kwargs={"force": True}, daemon=True).start()
     threading.Thread(target=_colab_idle_watchdog_loop, daemon=True).start()
     threading.Thread(target=_refresh_runpod_cache, kwargs={"force": True}, daemon=True).start()

@@ -59,6 +59,8 @@ All six core tasks are public Python pull requests defined in [`manifest.json`](
 
 4. Open KILN **05 Compare** at `http://127.0.0.1:3030/#step=exam`. When `KILN_SWE26_DIR` is unset and `$KILN_BENCH_DIR/swe26` does not exist, KILN reads `bench/swe26/manifest.json` and `bench/swe26/results.jsonl` automatically and tracks active runs from `~/.local/state/llm-eval/swe26`.
 
+`run.sh` also records each run in KILN when the `kiln` command is installed. KILN then finds the results wherever `SWE26_RESULTS` puts them, and shows the run's settings, cost, and model server. See [Record runs and compare exams](../../docs/runs.md).
+
 ## Air-gap enforcement and grading
 
 Each task runs inside a fresh offline sandbox:
@@ -100,6 +102,7 @@ When benchmarking hosted models, keep the sandbox air-gapped and never pass real
 | `SWE26_THINKING` | `high` | Reasoning effort passed to `omp --thinking`. |
 | `SWE26_MAX_TOKENS` | `32768` | Maximum output tokens per response. |
 | `SWE26_MAX_COST` | `7.00` | Per-task spend limit in USD for metered API runs. |
+| `SWE26_EXTRA_PROMPT` | Empty string | Text added to the end of every task prompt. |
 | `SWE26_TOOLS` | `read,edit,write,bash,grep,glob,todo` | Comma-separated tool list enabled in `omp`. |
 | `SWE26_MODELS_YML` | Empty string | Optional custom `omp` `models.yml` path when `SWE26_BASE_URL` is unset. |
 | `SWE26_PROVIDER` | `local-router` | Provider key used with `SWE26_MODELS_YML`. |
