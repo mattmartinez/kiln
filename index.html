@@ -356,7 +356,7 @@ dialog>.split{position:sticky;top:0;background:var(--card);border-bottom:1px sol
 #runs-rows tr[data-id]{cursor:pointer}
 #runs-rows tr:is(:hover,:focus-within,[data-chosen]) td{background:var(--ember);color:var(--bg)}
 #runs-rows tr:is(:hover,:focus-within,[data-chosen]) :is(button,span){background:transparent;color:var(--bg);outline-color:var(--bg);text-decoration-color:currentColor}
-#runs-rows td:nth-child(n+2){white-space:nowrap}
+#runs-rows td:nth-child(n+2):not(:nth-child(3)){white-space:nowrap}
 .distribution{display:grid;grid-template-columns:minmax(72px,auto) 1fr auto;gap:12px;align-items:center;font-size:13px}
 .distribution meter{width:100%;height:12px;appearance:none;background:var(--border);border:0}
 meter::-webkit-meter-bar{background:var(--border);border:0;border-radius:0}
@@ -2382,11 +2382,18 @@ function renderTrain() {
 const runStates={running:['Running','good'],queued:['Queued','muted'],done:['Done','muted'],failed:['Failed','danger'],stopped:['Stopped','warn'],lost:['Ended without a report','warn']};
 const runKinds={exam:'Exam',train:'Training',collect:'Recording',harvest:'Bug harvest',pod:'Pod',other:'Job'};
 let runsList={sig:'',runs:[]}, runSelected='', runDetail=null, runDetailKey='', runsLoading=false, runsProblem='';
-const alsoRunning=exam=>[...new Set([...(exam.others||[]),...(state.runs?.live||[]).filter(r=>r.kind==='exam' && r.status!=='queued').map(r=>r.name)])].filter(name=>name && name!==exam.run);
+// The live job that started this run, as an exam starts its workers. The two count as one, unless the job still waits while the run works.
+const jobOf=(r,live)=>r.parent?live.find(p=>p.id===r.parent && p.kind!=='pod' && (p.status!=='queued' || r.status==='queued')):null;
+// The other exams at work, by name. An exam and its workers go by the name of that exam.
+const alsoRunning=exam=>{
+  const live=(state.runs?.live||[]).filter(r=>r.kind==='exam' && r.status!=='queued');
+  const whole=name=>{const r=live.find(r=>r.name===name);return r?(jobOf(r,live)||r).name:name;};
+  return [...new Set([...(exam.others||[]),...live.map(r=>r.name)].map(whole))].filter(name=>name && name!==whole(exam.run));
+};
 const allRuns=()=>[...(state.runs?.live||[]),...runsList.runs.filter(r=>r.status!=='running' && r.status!=='queued')];
 // What the rail and the page title say about the live runs. A queued run is not running, and a pod on its own is no run.
 function runCounts(live){
-  const going=live.filter(r=>r.kind!=='pod' && r.status!=='queued'), waits=live.filter(r=>r.status==='queued').length;
+  const jobs=live.filter(r=>r.kind!=='pod' && !jobOf(r,live)), going=jobs.filter(r=>r.status!=='queued'), waits=jobs.length-going.length;
   return {going,rail:going.length?`${going.length} live`:waits?`${waits} queued`:'',
     title:going.length?`${plural(going.length,'run')} in progress${waits?`, ${waits} queued`:''}`:waits?`${plural(waits,'run')} queued`:'Runs'};
 }
@@ -2469,7 +2476,7 @@ async function getJson(path){
   return r.json();
 }
 async function loadRuns(){
-  const sig=state.runs.sig, {wrote_at,eta_s,pace,counter,...live}=state.runs.live.find(r=>r.id===runSelected)||{}, detailKey=runSelected && JSON.stringify([runSelected,sig,live]);
+  const sig=state.runs.sig, {wrote_at,eta_s,pace,...live}=state.runs.live.find(r=>r.id===runSelected)||{}, detailKey=runSelected && JSON.stringify([runSelected,sig,live]);
   const wantList=runsList.sig!==sig, wantDetail=detailKey && runDetailKey!==detailKey;
   if(runsLoading || !(wantList || wantDetail))return;
   runsLoading=true;
@@ -2484,7 +2491,7 @@ async function loadRuns(){
 let shownRuns=[];
 function renderRuns(){
   loadRuns();
-  const runs=allRuns(), kind=$('runs-kind').value, query=$('runs-filter').value.trim().toLowerCase();
+  const runs=allRuns(), byId=new Map(runs.map(r=>[r.id,r])), kind=$('runs-kind').value, query=$('runs-filter').value.trim().toLowerCase();
   shownRuns=runs.filter(r=>(!kind || r.kind===kind) && `${r.name} ${r.model||''} ${r.exam||''}`.toLowerCase().includes(query));
   text('runs-shown',`${shownRuns.length} of ${state.runs.total}`);
   const loading=runsList.sig!==state.runs.sig && !runsList.runs.length;
@@ -2495,9 +2502,9 @@ function renderRuns(){
   if(changed('runs-ids',shownRuns.map(r=>r.id)))body.innerHTML=shownRuns.map(r=>`<tr data-id="${esc(r.id)}"><td><button type="button" class="run-name" aria-controls="run-detail"></button></td><td></td><td></td><td class="num" data-label="Started"></td><td class="num" data-label="Time"></td><td class="num" data-label="Cost"></td><td class="num"></td></tr>`).join('');
   shownRuns.forEach((r,i)=>{
     const row=body.rows[i], [label,cls]=runState(r), waits=r.status==='queued';
-    const local=localLabel(r.id);
+    const local=localLabel(r.id), job=byId.get(r.parent);
     row.toggleAttribute('data-local',!!local);
-    const cells=[`${esc(runTitle(r))}<span class="run">${esc(local||runAbout(r))}</span>`,
+    const cells=[`${esc(runTitle(r))}<span class="run">${esc(local||runAbout(r))}${job?` · Part of ${esc((job.name||runTitle(job)).replace(/\s*\([^()]*\)$/,''))}`:''}</span>`,
       `<span class="${cls}">${esc(label)}</span>`,esc(runResult(r)),esc(waits?'—':when(runStart(r))),esc(r.started && !waits?spanText(runSecs(r)):'—'),esc(costText(r.cost_usd)),
       r.has_log?`<button type="button" class="link" data-run-log="${esc(r.id)}">Log</button>`:'—'];
     cells.forEach((html,n)=>{const cell=n?row.cells[n]:row.cells[0].firstChild;if(cell.shown!==html){cell.shown=html;cell.innerHTML=html;}});
@@ -4356,7 +4363,7 @@ function render() {
     ...liveRuns.filter(r=>!({train:training,exam:evaluating,collect:collecting,harvest:harvesting}[r.kind])).map(r=>r.name)].filter(Boolean);
   const stale=document.body.hasAttribute('data-stale');
   $('job-state').title=stale?'Status unknown':jobs.join(' + ');
-  const sweepRun=liveRuns.find(r=>r.sweep && localLabel(r.id));
+  const sweepRun=(state.runs?.live||[]).find(r=>r.sweep && localLabel(r.id));
   const summary=sweepRun && !active?`${localLabel(sweepRun.id)} · ${armText(sweepRun.sweep)}${jobs.length>1?` + ${jobs.length-1} more`:''}`:jobs.join(' + ');
   const compact=innerWidth<=760 && !active && jobs.length>1?`${jobs.length} jobs running`:summary;
   text('job-state',stale?'Status unknown':demo?.paused && (gpu||training)?'Replay paused':compact||'No jobs running');

@@ -177,6 +177,31 @@ class Outlook(RunCase):
         self.assertEqual(got["counter"], {"done": 6, "of": 9, "round": 1})
         self.assertAlmostEqual(got["eta_s"], 1800, delta=5)
 
+    def test_a_report_that_stays_at_0_gives_way_to_the_log(self):
+        said = {"done": 0, "of": 9, "note": "two tries"}
+        self.assertEqual(self.outlook("[ 3/9] W1 task  PASS 960s\n", progress=said)["counter"], {"done": 3, "of": 9, "round": 1})
+        self.assertEqual(self.outlook("[3/4] shard\n", progress=said)["counter"], {"done": 0, "of": 9, "round": 1})
+        images = self.outlook("[9/9] image\n", progress={**said, "done": 2})  # setup with the same total says nothing about the work
+        self.assertEqual(images["counter"], {"done": 2, "of": 9, "round": 1})
+
+    def test_a_run_that_ended_keeps_its_last_count(self):
+        log = self.dir / "job.log"
+
+        def ended(said: int, code: int = 0, written: float = 0) -> dict:
+            log.write_text("[7/9] a\n[8/9] b\n[9/9] c\n")
+            rec = self.live_run(name="job", log=str(log), progress={"done": said, "of": 9, "note": "two tries"})
+            rec = runs.finish(rec["id"], code)
+            os.utime(log, (time.time() + written,) * 2)
+            return server._run_view(rec)["progress"]
+        self.assertEqual(ended(0), {"done": 9, "of": 9, "note": "two tries"})
+        self.assertEqual(ended(0, code=1)["done"], 9)
+        self.assertEqual(ended(8)["done"], 9)  # it ended before it could report the last item
+        self.assertEqual(ended(8, code=1)["done"], 8)
+        self.assertEqual(ended(0, written=3600)["done"], 0)  # a later run writes to the same log
+        rec = runs.load_all()[0]
+        log.unlink()
+        self.assertEqual(server._run_view(rec)["progress"], rec["progress"])
+
     def test_a_finished_run_has_no_outlook(self):
         rec = self.live_run(name="job")
         runs.finish(rec["id"], 0)

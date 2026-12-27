@@ -1568,14 +1568,26 @@ def _log_counter(path: pathlib.Path) -> dict | None:
     return {"done": done, "of": of, "round": rounds, "items": items}
 
 
+def _run_count(rec: dict) -> dict | None:
+    """How many items a run has done: what its script reports, or else what its log counts.
+
+    Many scripts report 0 at the start and nothing after that, and some end before they report the last item. So a log
+    that counts further to the same total wins over a report of 0, and over any report once the run has ended well."""
+    said, reported = rec["progress"] or {}, None
+    if isinstance(said.get("done"), int) and isinstance(said.get("of"), int):
+        reported = {"done": said["done"], "of": said["of"], "round": 1, "items": []}
+    if not rec["log"] or (reported and reported["done"] and rec["status"] != "done"):
+        return reported
+    found = _log_counter(pathlib.Path(rec["log"]))
+    if found and (not reported or (found["of"] == reported["of"] and found["done"] > reported["done"])):
+        return found
+    return reported
+
+
 def _run_outlook(rec: dict) -> dict:
     """How far a live run is and how long it still needs. A part the job doesn't tell stays None."""
     out = {"counter": None, "pace": None, "eta_s": None}
-    said = rec["progress"] or {}
-    if isinstance(said.get("done"), int) and isinstance(said.get("of"), int):
-        found = {"done": said["done"], "of": said["of"], "round": 1, "items": []}
-    else:
-        found = _log_counter(pathlib.Path(rec["log"])) if rec["log"] else None
+    found = _run_count(rec)
     if not found:
         return out
     done, left = found["done"], found["of"] - found["done"]
@@ -1612,6 +1624,13 @@ def _run_view(rec: dict) -> dict:
     if live:
         proc = rec["process"] or {}
         view.update(_run_outlook(rec), wrote_at=runs.last_write(rec), pid=proc.get("pid") if proc.get("started") else None)
+    elif rec["log"] and (rec["progress"] or {}).get("done") is not None:
+        try:
+            # A log that grew after the run ended has the count of a later run.
+            if os.stat(rec["log"]).st_mtime <= (runs.epoch(rec["ended"]) or 0) + 60 and (count := _run_count(rec)):
+                view["progress"] = {**rec["progress"], "done": count["done"], "of": count["of"]}
+        except OSError:
+            pass  # the log is gone, so the report is all there is
     if runs.is_queued(rec):
         view.update(status="queued", counter=None, pace=None, eta_s=None)
         return view  # it has done no work yet, so what a shared log says is about an earlier run

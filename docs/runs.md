@@ -61,6 +61,8 @@ A live run that names a pod counts as work, so idle shutdown leaves that pod alo
 
 A run on a Colab VM needs no option when its command names the VM. Idle shutdown then leaves the VM alone until the run writes nothing for an hour. [Configure automatic idle shutdown](colab-compute.md#configure-automatic-idle-shutdown) explains how KILN knows the VM.
 
+A script can start more runs, such as the workers of an exam. The row of each one names the job that it is part of. **Runs** counts a job and the runs that it started as one run in progress.
+
 `kiln run --help` lists every option.
 
 ## Report progress from a script
@@ -70,6 +72,8 @@ A run on a Colab VM needs no option when its command names the VM. Idle shutdown
 ```bash
 kiln set "$KILN_RUN_ID" --done 3 --of 20 --note "scoring bug 3"
 ```
+
+You can also leave the count to the log. Start the run with `--done 0 --of 20` and let your script print a count such as `[3/20]`. KILN shows the count from the log until your script reports one of its own.
 
 When your script has to wait before it can start, begin the note with `Queued:`. **Runs** then shows the run as **Queued** and leaves it out of the runs in progress:
 

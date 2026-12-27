@@ -205,9 +205,9 @@ These are the fields of `run.json`. A field that KILN doesn't know is `null`.
 | `pod_cost_usd`, `pod_counted_until` | Cost of the pod while the run held it, and the time up to which it is counted. |
 | `cost_usd` | Everything else the run spent, such as the API calls in its result files. |
 | `score` | `solved`, `done`, `of`, and `timeouts` of an exam run. |
-| `progress` | `done`, `of`, and `note`. |
+| `progress` | `done`, `of`, and `note`. While `done` is 0, KILN shows the count from the log instead, if it has the same total. After a run that ended well, KILN shows the higher of the two. |
 | `source` | What wrote the record, such as `kiln`, `kiln run`, or `run.sh`. |
-| `parent` | ID of the run that started this one. |
+| `parent` | ID of the run that started this one. While both are live, they count as one run in progress. |
 | `process` | `pid`, `started`, and `boot` of the process, which tell a live run from a dead one. |
 
 ## Teacher log format

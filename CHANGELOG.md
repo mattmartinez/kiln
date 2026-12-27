@@ -11,7 +11,7 @@ All notable changes to KILN are listed in this file.
 - **00 GPU compute** lists every GPU, rented or local, with its job, finish time, and cost. This replaces the RunPod and Colab tabs. Pick a row to open its log, pace, and controls next to the list.
 - The title of **00 GPU compute** says whether something needs you, such as a rented GPU whose job is missing or still queued, or a stop time that comes before the job is done.
 - **Stop job** ends a recorded job on your own GPU, with everything it started. `POST /api/runs/stop` does the same.
-- KILN reads counts such as `[52/82]` from the log of a run and estimates when the run finishes.
+- KILN reads counts such as `[52/82]` from the log of a run and estimates when the run finishes. That includes a script that reports 0 at the start and nothing after that.
 - Tables and logs scroll within the workspace on desktop screens.
 
 ### Runs
@@ -19,6 +19,7 @@ All notable changes to KILN are listed in this file.
 - **Runs** lists every job that KILN starts, with live status, results, time, cost, and logs. Finished runs stay in the list.
 - The new `kiln` command (`runs.py`) records your own scripts. Put `kiln run --` in front of a command. [Record runs and compare exams](docs/runs.md) explains it.
 - A run that waits for its turn shows **Queued** when its note starts with `Queued:`. It doesn't count as a run in progress, and its time starts when the wait ends.
+- A job and the runs it starts, such as an exam and its workers, count as one run in progress. The row of each worker names its job.
 - `bench/swe26/run.sh` records itself when the `kiln` command is installed. Its result rows now name the thinking level, context size, time limit, extra prompt, end time, and work folder.
 - The cost of a RunPod pod goes to the run that uses it. A pod that no run uses gets a row of its own.
 

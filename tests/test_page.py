@@ -55,7 +55,7 @@ def helper(name: str) -> str:
 @unittest.skipUnless(shutil.which("node"), "needs node")
 class RunsPage(unittest.TestCase):
     def read(self, *live: dict) -> dict:
-        script = "\n".join(map(helper, ["num", "plural", "runCounts", "runResult"])) + """
+        script = "\n".join(map(helper, ["num", "plural", "jobOf", "runCounts", "runResult"])) + """
             const podIsStopped=()=>false, live=JSON.parse(require('fs').readFileSync(0,'utf8')), {rail,title}=runCounts(live);
             console.log(JSON.stringify({rail,title,results:live.map(runResult)}));
         """
@@ -71,6 +71,30 @@ class RunsPage(unittest.TestCase):
         self.assertEqual(self.read(waits), {"rail": "1 queued", "title": "1 run queued", "results": got["results"][2:]})
         self.assertEqual(self.read({**waits, "progress": {"note": "Queued"}})["results"], ["—"])
         self.assertEqual([self.read(*live)["title"] for live in ([works, pod], [pod], [])], ["1 run in progress", "Runs", "Runs"])
+
+    def test_a_job_and_the_runs_it_started_count_as_one(self):
+        exam, sweep = ({"id": name, "kind": "exam", "status": "running"} for name in ("exam", "sweep"))
+        worker, waits = {**exam, "id": "worker", "parent": "exam"}, {"status": "queued", "progress": {"note": "Queued"}}
+        got = self.read(worker, worker, exam, sweep)
+        self.assertEqual((got["rail"], got["title"]), ("2 live", "2 runs in progress"))
+        self.assertEqual(self.read(worker, sweep)["title"], "2 runs in progress")  # its job has ended
+        self.assertEqual(self.read({**worker, **waits}, exam)["title"], "1 run in progress")
+        self.assertEqual(self.read(worker, {**exam, **waits})["title"], "1 run in progress, 1 queued")  # it works, its job still waits
+        self.assertEqual(self.read(worker, {**exam, "kind": "pod"})["title"], "1 run in progress")
+
+    def test_the_other_exams_leave_out_the_workers_of_this_one(self):
+        def others(*live: dict, run: str, seen: tuple = ()) -> list:
+            script = "\n".join(map(helper, ["jobOf", "alsoRunning"])) + """
+                const [live,exam]=JSON.parse(require('fs').readFileSync(0,'utf8')), state={runs:{live}};
+                console.log(JSON.stringify(alsoRunning(exam)));
+            """
+            return list(json.loads(subprocess.check_output(["node", "-e", script], input=json.dumps([live, {"run": run, "others": seen}]), text=True)))
+        exam, sweep = ({"id": name, "name": name, "kind": "exam", "status": "running"} for name in ("exam", "sweep"))
+        one, two = ({**exam, "id": name, "name": name, "parent": "exam"} for name in ("one", "two"))
+        self.assertEqual(others(one, two, exam, sweep, run="one", seen=("two",)), ["sweep"])
+        self.assertEqual(others(one, two, exam, run="unrecorded", seen=("one", "two", "elsewhere")), ["exam", "elsewhere"])
+        # A script that is no exam itself can start several, and each of them is one.
+        self.assertEqual(others(one, two, {**exam, "kind": "other"}, run="one", seen=("two",)), ["two"])
 
 
 HELPERS = "\n".join(map(helper, ["clock", "shortDur", "num", "money", "plural", "usdRate", "staleSince", "deviceName", "providerName", "onColab", "modelName",
