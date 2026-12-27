@@ -52,6 +52,27 @@ def helper(name: str) -> str:
     return text[:re.search(r"^}.*$", text, re.M).end()] if first.endswith("{") else first
 
 
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class RunsPage(unittest.TestCase):
+    def read(self, *live: dict) -> dict:
+        script = "\n".join(map(helper, ["num", "plural", "runCounts", "runResult"])) + """
+            const podIsStopped=()=>false, live=JSON.parse(require('fs').readFileSync(0,'utf8')), {rail,title}=runCounts(live);
+            console.log(JSON.stringify({rail,title,results:live.map(runResult)}));
+        """
+        return dict(json.loads(subprocess.check_output(["node", "-e", script], input=json.dumps(live), text=True)))
+
+    def test_a_queued_run_is_counted_apart_and_says_what_it_waits_for(self):
+        works = {"kind": "exam", "status": "running", "counter": {"done": 3, "of": 9, "round": 1}, "progress": {"note": "arm 3"}}
+        waits = {"kind": "exam", "status": "queued", "counter": None, "progress": {"done": 0, "of": 34, "note": "Queued: starts when the sweep ends"}}
+        pod = {"kind": "pod", "status": "running"}
+        got = self.read(works, works, waits)
+        self.assertEqual((got["rail"], got["title"]), ("2 live", "2 runs in progress, 1 queued"))
+        self.assertEqual(got["results"][1:], ["3 of 9 · arm 3", "0 of 34 · Starts when the sweep ends"])
+        self.assertEqual(self.read(waits), {"rail": "1 queued", "title": "1 run queued", "results": got["results"][2:]})
+        self.assertEqual(self.read({**waits, "progress": {"note": "Queued"}})["results"], ["—"])
+        self.assertEqual([self.read(*live)["title"] for live in ([works, pod], [pod], [])], ["1 run in progress", "Runs", "Runs"])
+
+
 HELPERS = "\n".join(map(helper, ["clock", "shortDur", "num", "money", "plural", "usdRate", "staleSince", "deviceName", "providerName", "onColab", "modelName",
                                  "runKinds", "runTitle", "podStates", "isActive", "podRate", "monthly"]))
 NOW = 1798318800  # Saturday December 26, 2026, 3:00 PM in Chicago
@@ -131,6 +152,22 @@ class GpuList(unittest.TestCase):
         self.assertEqual(got["head"]["title"], "The A100 job has written nothing for 1h 12m")
         self.assertIn("releases it at 5:00 PM", got["head"]["sub"])
         self.assertEqual(got["rows"][0]["when"], ["—", "▲ quiet for 1h 12m", True])
+
+    def test_a_queued_job_is_not_a_running_one(self):
+        waits = job(status="queued", counter=None, eta_s=None, progress={"done": 0, "of": 34, "note": "Queued: starts when the upload ends"})
+        got = self.read(gpu_state(colab=vm(), runs=[waits]))
+        row = got["rows"][0]
+        self.assertEqual((row["job"]["title"], row["job"]["pct"], row["job"]["note"], row["when"]), ("Long job", None, "Queued: starts when the upload ends", ["", "", False]))
+        self.assertEqual((got["head"]["title"], got["head"]["sub"]), ("The A100 is billing while its job waits", "Queued: starts when the upload ends."))
+        # After an hour without output the server lets go of the VM, so the page says when it goes.
+        late = self.read(gpu_state(colab=vm(idle_remaining_s=HOUR), runs=[{**waits, "wrote_at": NOW - 72 * 60}]))
+        self.assertEqual((late["head"]["title"], late["head"]["sub"]), ("The A100 is billing while its job waits", "KILN releases it at 4:00 PM."))
+        self.assertEqual(late["rows"][0]["when"], ["—", "▲ idle stop 4:00 PM", True])
+        # A training that KILN runs on that VM is the job, whatever waits for it.
+        state = gpu_state(colab=vm(), runs=[waits])
+        state["train"] = {"status": "running", "provider": "colab", "base_model": "acme/student-30b", "points": [{"step": 10}], "total_steps": 40, "eta_s": HOUR, "started_at": NOW - HOUR, "log_age_s": 5}
+        got = self.read(state)
+        self.assertEqual((got["rows"][0]["run"], got["rows"][0]["job"]["pct"], got["head"]["title"]), (None, 25, "1 job running, nothing needs you"))
 
     def test_the_page_and_the_server_agree_on_quiet(self):
         server = (pathlib.Path(__file__).resolve().parent.parent / "server.py").read_text(encoding="utf-8")

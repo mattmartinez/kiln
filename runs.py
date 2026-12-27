@@ -87,6 +87,7 @@ def _blank() -> dict:
         "status": "running",
         "started": now_iso(),
         "ended": None,
+        "queued": None,     # when a run that had to wait was queued; `started` is then the end of its wait
         "exit": None,
         "command": None,
         "cwd": None,
@@ -189,6 +190,7 @@ def update(run_id: str, change=None, **fields) -> dict:
     """Change a record. `change` gets the current record and returns more fields, under the same lock.
 
     `settings`, `engine`, and `progress` are merged, so two writers can each add their own part.
+    A run that leaves the queue starts at that moment, so the wait is no part of its time.
     """
     folder = _folder(run_id)
     if not folder.is_dir():
@@ -197,9 +199,12 @@ def update(run_id: str, change=None, **fields) -> dict:
         rec = load(run_id)
         if rec is None:
             raise ValueError(f"the record of {run_id} can't be read")
+        unstarted = is_queued(rec) and not rec["queued"] and not rec["progress"].get("done")
         for name, value in _checked({**fields, **((change(rec) or {}) if change else {})}).items():
             merge = name in ("settings", "engine", "progress") and isinstance(value, dict) and isinstance(rec[name], dict)
             rec[name] = {**rec[name], **value} if merge else value
+        if unstarted and rec["status"] == "running" and not is_queued(rec):
+            rec.update(queued=rec["started"], started=now_iso())
         _write(folder, rec)
     return rec
 
@@ -251,6 +256,12 @@ def is_alive(identity: dict | None) -> bool:
     except OSError as exc:
         return isinstance(exc, PermissionError)
     return True
+
+
+def is_queued(rec: dict) -> bool:
+    """A live run that waits for its turn. Only its script knows that, and says so with a note that starts with `Queued:`."""
+    note = rec["progress"].get("note") if isinstance(rec["progress"], dict) else None
+    return rec["status"] == "running" and str(note).partition(":")[0] == "Queued"
 
 
 def last_write(rec: dict) -> float:
@@ -711,7 +722,7 @@ def _cmd_list(args: argparse.Namespace) -> int:
         rows = read_rows(rec)
         got, cost = score(rec, rows) or rec["score"], total_cost(rec, rows)
         print("  ".join((
-            time.strftime("%b %d %H:%M", time.localtime(start)), f"{rec['kind']:<7}", f"{rec['status']:<7}",
+            time.strftime("%b %d %H:%M", time.localtime(start)), f"{rec['kind']:<7}", f"{'queued' if is_queued(rec) else rec['status']:<7}",
             f"{got['solved']} of {got['of']}".rjust(8) if got else " " * 8, _span(took).rjust(8),
             (f"${cost:.2f}" if cost else "-").rjust(8), rec["id"])))
     return 0
@@ -815,7 +826,7 @@ def _parser() -> argparse.ArgumentParser:
     about.add_argument("--cost", type=float, help="cost in USD. KILN adds the cost of a live run's pod by itself")
     about.add_argument("--done", type=int, help="steps or tasks finished")
     about.add_argument("--of", type=int, help="steps or tasks in total")
-    about.add_argument("--note", help="what the run is doing now")
+    about.add_argument("--note", help="what the run is doing now. Start it with 'Queued:' while the run waits for its turn")
     about.add_argument("--source", help="what writes this record")
 
     ap = argparse.ArgumentParser(prog="kiln", description="Record runs so KILN can show them.")

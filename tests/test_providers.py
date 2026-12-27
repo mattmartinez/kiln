@@ -344,6 +344,15 @@ class ColabReading(ProviderCase):
                 st = self.colab(self.LIVE)
             self.assertEqual((st["active_gpu_work"], st["sessions"][0]["run_id"]), (True, works if quiet == hung else hung))
 
+    def test_a_queued_run_holds_the_vm_and_never_hides_the_one_at_work(self):
+        waits = self.run_on("python3 next.py vm-1", progress={"note": "Queued: starts when job.py ends"})
+        with mock.patch.object(server.runs, "last_write", lambda r: self.clock.now - (5 if r["id"] == waits else 600)):
+            st = self.colab(self.LIVE)
+            self.assertEqual((st["active_gpu_work"], st["sessions"][0]["run_id"]), (True, waits))
+            works = self.run_on("python3 job.py vm-1")
+            st = self.colab(self.LIVE, minutes=1)
+            self.assertEqual((st["active_gpu_work"], st["sessions"][0]["run_id"]), (True, works))
+
     def test_the_colab_cli_tells_which_names_a_vm_has(self):
         fake = TMP / "fake-cli" / "colab_cli"
         fake.mkdir(parents=True, exist_ok=True)

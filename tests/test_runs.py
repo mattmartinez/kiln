@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import unittest
+from unittest import mock
 
 from tests import support  # noqa: F401  (points KILN at an empty state folder)
 import runs
@@ -118,6 +119,58 @@ class Records(Clean):
         rec = newest()
         self.assertEqual((rec["status"], rec["exit"]), ("lost", None))
         self.assertAlmostEqual(runs.epoch(rec["ended"]), old, delta=2)
+
+
+class Queue(Clean):
+    """A run that waits for its turn. Its script says so in its note."""
+    QUEUED, LATER = "2026-12-24T10:00:00Z", "2026-12-24T16:00:00Z"
+
+    def waiting(self, note: str = "Queued: starts when the sweep ends", **progress) -> str:
+        return runs.create(name="x", started=self.QUEUED, progress={"note": note, **progress})["id"]
+
+    def later(self, run_id: str, **fields) -> tuple:
+        with mock.patch.object(runs, "now_iso", lambda: self.LATER):
+            rec = runs.update(run_id, **fields)
+        return rec["queued"], rec["started"]
+
+    def test_only_a_note_that_starts_with_queued_says_that_a_run_waits(self):
+        for note, waits in (("Queued: starts when the sweep ends", True), ("Queued", True), ("Running: two tries", False),
+                            ("Queued 34 tasks", False), ("queued: 5, running: 2", False), ("", False), (None, False)):
+            self.assertEqual(runs.is_queued(runs.load(self.waiting(note))), waits, note)
+        for progress in (None, [], ["Queued"]):
+            self.assertFalse(runs.is_queued(runs.create(name="x", progress=progress)), progress)
+
+    def test_the_wait_is_no_part_of_its_time(self):
+        run_id = self.waiting(done=0, of=34)
+        self.assertEqual(self.later(run_id, settings={"context": 4096}), (None, self.QUEUED), "it still waits")
+        self.assertEqual(self.later(run_id, progress={"note": "Running: two tries"}), (self.QUEUED, self.LATER))
+        self.later(run_id, progress={"note": "Queued: waits for the GPU again"})
+        with mock.patch.object(runs, "now_iso", lambda: "2026-12-24T20:00:00Z"):
+            self.assertEqual(runs.update(run_id, progress={"note": "Running"})["started"], self.LATER, "only the first wait moves the start")
+
+    def test_a_run_that_did_some_work_or_ends_in_the_queue_keeps_its_start(self):
+        self.assertEqual(self.later(self.waiting(done=12, of=34), progress={"note": "Running"}), (None, self.QUEUED))
+        run_id = self.waiting()
+        runs.finish(run_id, 143)
+        rec = runs.load(run_id)
+        self.assertEqual((rec["status"], rec["queued"], rec["started"], runs.is_queued(rec)), ("stopped", None, self.QUEUED, False))
+
+    def test_the_command_ends_the_wait_and_the_list_shows_it(self):
+        run_id = self.waiting(done=0, of=34)
+        self.assertIn(" queued ", kiln("list").stdout)
+        done = kiln("set", run_id, "--note", "Running: two tries")
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertIn(" running ", kiln("list").stdout)
+        self.assertAlmostEqual(runs.epoch(runs.load(run_id)["started"]), time.time(), delta=10)
+
+    def test_a_queued_run_whose_process_died_is_lost(self):
+        child, old = subprocess.Popen(["sleep", "30"]), time.time() - 60
+        rec = runs.create(name="x", started=runs.iso(old), process=runs.process_identity(child.pid), progress={"note": "Queued: waits"})
+        self.assertTrue(runs.is_queued(newest()))
+        child.kill()
+        child.wait()
+        os.utime(runs.runs_dir() / rec["id"] / "run.json", (old, old))
+        self.assertEqual(newest()["status"], "lost")
 
 
 class Results(Clean):

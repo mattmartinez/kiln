@@ -71,6 +71,14 @@ A run on a Colab VM needs no option when its command names the VM. Idle shutdown
 kiln set "$KILN_RUN_ID" --done 3 --of 20 --note "scoring bug 3"
 ```
 
+When your script has to wait before it can start, begin the note with `Queued:`. **Runs** then shows the run as **Queued** and leaves it out of the runs in progress:
+
+```bash
+kiln set "$KILN_RUN_ID" --note "Queued: starts when the sweep ends"
+```
+
+Set any other note when the work starts. The run then shows **Running**, and its time counts from that moment. A queued run holds its pod or its Colab VM like any other live run.
+
 For a run recorded with `--kind train`, print one line like this after each update you want to plot on **04 Train**.
 
 ```json

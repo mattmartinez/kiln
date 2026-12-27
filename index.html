@@ -2379,11 +2379,17 @@ function renderTrain() {
   }
 }
 // Runs: everything KILN started or `kiln run` wrapped. Live runs come with every refresh, finished ones when the list changes.
-const runStates={running:['Running','good'],done:['Done','muted'],failed:['Failed','danger'],stopped:['Stopped','warn'],lost:['Ended without a report','warn']};
+const runStates={running:['Running','good'],queued:['Queued','muted'],done:['Done','muted'],failed:['Failed','danger'],stopped:['Stopped','warn'],lost:['Ended without a report','warn']};
 const runKinds={exam:'Exam',train:'Training',collect:'Recording',harvest:'Bug harvest',pod:'Pod',other:'Job'};
 let runsList={sig:'',runs:[]}, runSelected='', runDetail=null, runDetailKey='', runsLoading=false, runsProblem='';
-const alsoRunning=exam=>[...new Set([...(exam.others||[]),...(state.runs?.live||[]).filter(r=>r.kind==='exam').map(r=>r.name)])].filter(name=>name && name!==exam.run);
-const allRuns=()=>[...(state.runs?.live||[]),...runsList.runs.filter(r=>r.status!=='running')];
+const alsoRunning=exam=>[...new Set([...(exam.others||[]),...(state.runs?.live||[]).filter(r=>r.kind==='exam' && r.status!=='queued').map(r=>r.name)])].filter(name=>name && name!==exam.run);
+const allRuns=()=>[...(state.runs?.live||[]),...runsList.runs.filter(r=>r.status!=='running' && r.status!=='queued')];
+// What the rail and the page title say about the live runs. A queued run is not running, and a pod on its own is no run.
+function runCounts(live){
+  const going=live.filter(r=>r.kind!=='pod' && r.status!=='queued'), waits=live.filter(r=>r.status==='queued').length;
+  return {going,rail:going.length?`${going.length} live`:waits?`${waits} queued`:'',
+    title:going.length?`${plural(going.length,'run')} in progress${waits?`, ${waits} queued`:''}`:waits?`${plural(waits,'run')} queued`:'Runs'};
+}
 const runStart=r=>r.process_started?new Date(r.process_started*1000).toISOString():r.started;
 const runSecs=r=>runStart(r)?((r.ended?Date.parse(r.ended):Date.now())-Date.parse(runStart(r)))/1000:null;
 const when=iso=>iso?new Date(iso).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'—';
@@ -2440,7 +2446,12 @@ $('rig-readings').onclick=$('local-rows').onclick=e=>{
 const podIsStopped=r=>r.kind==='pod' && r.status==='running' && rpState().pods.some(p=>p.id===r.pod_id && isStopped(p));
 const runState=r=>(podIsStopped(r)?runStates.stopped:runStates[r.status])||[r.status,'muted'];
 function runResult(r){
-  const s=r.score, t=r.training, pr=r.progress;
+  const s=r.score, t=r.training, pr=r.progress, count=pr?.done!=null && `${num(pr.done)}${pr.of?` of ${num(pr.of)}`:''}`;
+  if(r.status==='queued'){
+    // The status says that it waits. The rest of the note says for what.
+    const what=pr.note.replace(/^Queued:?\s*/,'');
+    return [count,what && what[0].toUpperCase()+what.slice(1)].filter(Boolean).join(' · ')||'—';
+  }
   if(r.sweep){
     const w=r.sweep;
     return r.status==='running'?`${armText(w)} · ${w.arm} · ${convText(w)} conversations`:`${plural(w.scores.length-w.failed,'arm')} scored${w.failed?' · '+w.failed+' failed':''}`;
@@ -2448,7 +2459,7 @@ function runResult(r){
   if(s)return [`${s.solved} of ${s.done} solved`,s.done<s.of && `${s.of-s.done} ${r.status==='running'?'to go':'not run'}`,s.timeouts && plural(s.timeouts,'timeout')].filter(Boolean).join(' · ');
   if(t)return [t.of?`Step ${t.step} of ${t.of}`:`Step ${t.step}`,t.loss!=null && `loss ${t.loss.toFixed(4)}`].filter(Boolean).join(' · ');
   if(r.counter)return [`${num(r.counter.done)} of ${num(r.counter.of)}`,r.counter.round>1 && `round ${r.counter.round}`,pr?.note].filter(Boolean).join(' · ');
-  if(pr?.done!=null || pr?.note)return [pr.done!=null && `${num(pr.done)}${pr.of?` of ${num(pr.of)}`:''}`,pr.note].filter(Boolean).join(' · ');
+  if(count || pr?.note)return [count,pr.note].filter(Boolean).join(' · ');
   if(r.kind==='pod')return podIsStopped(r)?'Still paying for storage':'Not tied to a run';
   return r.exit?`Exit code ${r.exit}`:'—';
 }
@@ -2483,11 +2494,11 @@ function renderRuns(){
   const body=$('runs-rows');
   if(changed('runs-ids',shownRuns.map(r=>r.id)))body.innerHTML=shownRuns.map(r=>`<tr data-id="${esc(r.id)}"><td><button type="button" class="run-name" aria-controls="run-detail"></button></td><td></td><td></td><td class="num" data-label="Started"></td><td class="num" data-label="Time"></td><td class="num" data-label="Cost"></td><td class="num"></td></tr>`).join('');
   shownRuns.forEach((r,i)=>{
-    const row=body.rows[i], [label,cls]=runState(r);
+    const row=body.rows[i], [label,cls]=runState(r), waits=r.status==='queued';
     const local=localLabel(r.id);
     row.toggleAttribute('data-local',!!local);
     const cells=[`${esc(runTitle(r))}<span class="run">${esc(local||runAbout(r))}</span>`,
-      `<span class="${cls}">${esc(label)}</span>`,esc(runResult(r)),esc(when(runStart(r))),esc(r.started?spanText(runSecs(r)):'—'),esc(costText(r.cost_usd)),
+      `<span class="${cls}">${esc(label)}</span>`,esc(runResult(r)),esc(waits?'—':when(runStart(r))),esc(r.started && !waits?spanText(runSecs(r)):'—'),esc(costText(r.cost_usd)),
       r.has_log?`<button type="button" class="link" data-run-log="${esc(r.id)}">Log</button>`:'—'];
     cells.forEach((html,n)=>{const cell=n?row.cells[n]:row.cells[0].firstChild;if(cell.shown!==html){cell.shown=html;cell.innerHTML=html;}});
     row.toggleAttribute('data-chosen',r.id===runSelected);
@@ -2540,7 +2551,7 @@ function renderRunDetail(){
   const opening=r && $('run-detail').hidden;
   show('run-detail',!!r);
   if(!r)return;
-  const [label,cls]=runState(r), e=r.engine||{}, set=r.settings||{};
+  const [label,cls]=runState(r), e=r.engine||{}, set=r.settings||{}, waits=r.status==='queued';
   $('run-state').className='eyebrow '+cls;
   const device=localLabel(r.id);
   text('run-state',`${device?device+' · ':''}${runKinds[r.kind]||r.kind} · ${label}${r.exit?` · exit code ${r.exit}`:''}`);
@@ -2551,7 +2562,7 @@ function renderRunDetail(){
   const names={thinking:'Thinking',context:'Context',time_limit_s:'Time limit',extra_prompt:'Extra prompt',model_id:'Model ID',omp_version:'omp version',base_url:'Model server',models_yml:'Models file'};
   const value=(k,v)=>k==='context'?`${num(+v)} tokens`:k==='time_limit_s'?`${spanText(+v)} a task`:typeof v==='object'?JSON.stringify(v):String(v);
   renderSweep(r);
-  const facts=[['Result',runResult(r)],['Started',when(runStart(r))],['Ended',r.ended?when(r.ended):'—'],['Time',r.started?spanText(runSecs(r)):'—'],['Cost',costText(r.cost_usd)],
+  const facts=[['Result',runResult(r)],['Queued',waits?when(r.started):r.queued && when(r.queued)],['Started',waits?'—':when(runStart(r))],['Ended',r.ended?when(r.ended):'—'],[waits?'Waiting':'Time',r.started?spanText(runSecs(r)):'—'],['Cost',costText(r.cost_usd)],
     ['Run name',r.name],['Model',r.model],['Exam',r.exam],['Engine',[e.name,e.version].filter(Boolean).join(' ')],['Engine build',e.build],['Pod',r.pod_id && maskId(r.pod_id)],
     ...Object.entries(set).map(([k,v])=>[names[k]||k,v==null?'':value(k,v)]),['Recorded by',r.source]].filter(([,v])=>v!=null && v!=='');
   const wide=[['Command',r.command],['Folder',r.cwd],['Results',(r.results||[]).join('\n')],['Work',r.out_dir],['Log',r.log]].filter(([,v])=>v);
@@ -3897,7 +3908,7 @@ function dayClock(ms,now){
 }
 const about=(ms,now)=>`about ${dayClock(Math.round(ms/300000)*300000,now)}`;
 function runJob(r,at){
-  const {sweep:s,training:t,score:x,counter:c}=r, wrote=r.wrote_at?at/1000-r.wrote_at:0;
+  const queued=r.status==='queued', {sweep:s,training:t,score:x,counter:c}=queued?{}:r, wrote=r.wrote_at?at/1000-r.wrote_at:0;
   let pct=null, note=r.progress?.note||'';
   if(s){
     const scored=s.scores.some(a=>a.name===s.arm);
@@ -3913,8 +3924,8 @@ function runJob(r,at){
     pct=c.round>1?null:100*c.done/c.of;  // one pass of several is not the whole job
     note=`${num(c.done)} of ${num(c.of)}${c.round>1?`, round ${c.round}`:''}`;
   }
-  return {title:runTitle(r).replace(/\s*\([^()]*\)$/,''),pct,note,end:r.eta_s==null?null:at+r.eta_s*1000,
-    since:r.process_started?r.process_started*1000:Date.parse(r.started),quiet:wrote>=QUIET_S?wrote:0};
+  return {title:runTitle(r).replace(/\s*\([^()]*\)$/,''),queued,pct,note,end:r.eta_s==null?null:at+r.eta_s*1000,
+    since:queued?null:r.process_started?r.process_started*1000:Date.parse(r.started),quiet:wrote>=QUIET_S?wrote:0};
 }
 function trainJob(t,at){
   const pref=(t.stage==='simpo' || t.stage==='dpo') && t.simpo_total_steps>0;
@@ -3946,10 +3957,12 @@ function gpuRows(s,at,asked={}){
   const serving=q?.active?{...plain,title:q.stage==='ready'?`Serving ${model}`:model,serving:true,pct:q.stage==='ready'?null:q.progress??null,
     note:{requesting:'Requesting hardware',uploading:'Uploading files',bootstrapping:'Setting up the runtime',loading:'Loading the model',ready:'Ready for chat',stopping:'Stopping the model and VM'}[q.stage]||q.stage||'',
     policy:q.idle_left!=null?`ColabLLM stops the VM in ${shortDur(q.idle_left)}.`:q.idle?`ColabLLM stops the VM after ${q.idle} idle minutes.`:'ColabLLM’s idle stop is off, so the VM bills until you stop it.'}:null;
-  const free=vms.findIndex(v=>!byId(v.run_id));
+  const free=vms.findIndex(v=>{const r=byId(v.run_id);return !r || r.status==='queued';});
   vms.forEach((vm,i)=>{
-    const run=byId(vm.run_id), device=q?.devices?.find(d=>d.id===vm.device), short=deviceName(vm.device).replace(' High-RAM','');
-    const job=run?runJob(run,at):i!==free?null:training && onColab(training)?trainJob(training,at):serving||(asking?{...request('colab'),title:'Connecting to the VM'}:null);
+    const device=q?.devices?.find(d=>d.id===vm.device), short=deviceName(vm.device).replace(' High-RAM','');
+    const kiln=i!==free?null:training && onColab(training)?trainJob(training,at):serving||(asking?{...request('colab'),title:'Connecting to the VM'}:null);
+    // A queued run has the VM to itself only while KILN runs nothing there.
+    const named=byId(vm.run_id), run=named?.status==='queued' && kiln?null:named, job=run?runJob(run,at):kiln;
     if(run && training?.run_id===run.id)job.training=true;
     const rate=vms.length>1?device?.rate:g.rate_per_hour, sure=g.balance!=null && g.rate_per_hour>0;
     rows.push({...blank,...colab,key:'colab:'+(vm.endpoint||i),kind:'vm',short,name:device?.memory?`${short}, ${device.memory} GB`:short,place:'Google Colab',vm,run,job,idle:'No job on it.',billing:true,
@@ -3990,7 +4003,7 @@ const cutShort=r=>{const limit=gpuLimit(r);return r.job?.end!=null && limit && l
 const limitText=(r,[why,ms],now)=>why==='stop'?`RunPod stops it at ${dayClock(ms,now)}.`:`The ${r.provider==='runpod'?'balance':'credit'} lasts until ${about(ms,now)}.${r.provider==='runpod'?' At $0 RunPod deletes the pod and its files.':''}`;
 function gpuWhen(r,now){
   const j=r.job, cut=cutShort(r), limit=gpuLimit(r), stops=limit?.[0]==='stop'?`stops ${dayClock(limit[1],now)}`:'', dry=r.stopAt && limit[0]==='credit'?`▲ balance ends ${dayClock(limit[1],now)}`:'';
-  if(!j)return r.releaseAt?['—',`▲ idle stop ${dayClock(r.releaseAt,now)}`,true]:[dry||stops?'—':'',dry||stops,!!dry];
+  if(!j || j.queued)return r.releaseAt?['—',`▲ idle stop ${dayClock(r.releaseAt,now)}`,true]:[dry||stops?'—':'',dry||stops,!!dry];
   if(j.quiet)return ['—',`▲ quiet for ${shortDur(j.quiet)}`,true];
   if(j.end!=null)return [`${shortDur((j.end-now)/1000)} left`,cut?`▲ ${cut[0]==='stop'?'stops':r.provider==='runpod'?'balance ends':'credit ends'} ${dayClock(cut[1],now)}`:about(j.end,now),!!cut];
   return ['—',dry||stops||(j.since?`${shortDur((now-j.since)/1000)} so far`:''),!!dry];
@@ -3998,9 +4011,9 @@ function gpuWhen(r,now){
 // The page title says what needs you, or that nothing does. `key` is the row it is about.
 function gpuHeadline(rows,now,stale=false){
   const provider=r=>r.provider==='runpod'?'RunPod':'Colab', gone=r=>r.provider==='runpod'?'deletes it and its volume':'releases it';
-  const paid=rows.filter(r=>r.billing && r.kind!=='stopped'), stored=rows.filter(r=>r.kind==='stopped'), jobs=rows.filter(r=>r.job && !r.job.requesting && !r.job.starting);
-  const cut=paid.find(cutShort), quiet=rows.find(r=>r.job?.quiet), dry=paid.find(r=>r.pod && r.creditEnd<r.stopAt && r.creditEnd!=null);
-  const lost=rows.find(r=>r.lost && r.billing)||rows.find(r=>r.lost && !r.since), idle=paid.find(r=>!r.job), asked=rows.find(r=>r.job?.requesting || r.job?.starting);
+  const paid=rows.filter(r=>r.billing && r.kind!=='stopped'), stored=rows.filter(r=>r.kind==='stopped'), jobs=rows.filter(r=>r.job && !r.job.requesting && !r.job.starting && !r.job.queued);
+  const cut=paid.find(cutShort), quiet=rows.find(r=>r.job?.quiet && !r.job.queued), dry=paid.find(r=>r.pod && r.creditEnd<r.stopAt && r.creditEnd!=null);
+  const lost=rows.find(r=>r.lost && r.billing)||rows.find(r=>r.lost && !r.since), idle=paid.find(r=>!r.job || r.job.queued), asked=rows.find(r=>r.job?.requesting || r.job?.starting);
   const storage=stored.length?`${plural(stored.length,'stopped pod')} still cost${stored.length===1?'s':''} ${monthly(stored.map(r=>r.pod))||'money'}`:'';
   if(cut)return {key:cut.key,warn:true,title:`The ${cut.short} stops before its job is done`,sub:`${limitText(cut,cutShort(cut),now)} The job needs until ${about(cut.job.end,now)}.`};
   if(dry)return {key:dry.key,warn:true,title:'The RunPod balance runs out before the pod’s stop time',sub:`${limitText(dry,['credit',dry.creditEnd],now)} Its stop time is ${dayClock(dry.stopAt,now)}.`};
@@ -4010,8 +4023,8 @@ function gpuHeadline(rows,now,stale=false){
   }
   if(lost)return {key:lost.key,warn:true,title:`KILN can’t reach ${provider(lost)}`,
     sub:lost.since?`These numbers are from ${lost.since}. The idle stop waits for a good reading.`:`It can’t tell whether a GPU is billing there, and keeps trying. Check ${lost.provider==='runpod'?'runpod.io':'Colab'} if this lasts.`};
-  if(idle)return {key:idle.key,warn:true,title:`The ${idle.short} is billing with no job on it`,
-    sub:idle.releaseAt?`KILN ${gone(idle)} at ${dayClock(idle.releaseAt,now)}.`:idle.idleStop?`The idle stop ${gone(idle)} when its time is up.`:'The idle stop is off, so it bills until you end it.'};
+  if(idle)return {key:idle.key,warn:true,title:`The ${idle.short} is billing ${idle.job?'while its job waits':'with no job on it'}`,
+    sub:idle.releaseAt?`KILN ${gone(idle)} at ${dayClock(idle.releaseAt,now)}.`:idle.job?idle.job.note.replace(/\.?$/,'.'):idle.idleStop?`The idle stop ${gone(idle)} when its time is up.`:'The idle stop is off, so it bills until you end it.'};
   if(asked)return {key:asked.key,warn:false,title:asked.job.starting || asked.billing?`Connecting to the ${asked.short}`:`Requesting a ${provider(asked)} GPU`,sub:asked.billing?'It is billing. The job can start once it answers.':'Billing starts once you get one.'};
   const old=rows.find(r=>r.since), unread=old?`${provider(old)} last answered at ${old.since}.`:'', refused=rows.find(r=>r.failed), miss=refused?`The last ${provider(refused)} request failed.`:'';
   if(jobs.length===1 && jobs[0].job.serving)return {key:jobs[0].key,warn:false,title:jobs[0].job.pct==null?jobs[0].job.title:`Starting ${jobs[0].job.title}`,sub:[jobs[0].job.policy,unread].filter(Boolean).join(' ')};
@@ -4113,7 +4126,7 @@ function gpuWork(r){
 // What you can do with one GPU: [label, action, destructive].
 function gpuActions(r){
   const {managed,train:t,compute:q,colab:g}=state, j=r.job, p=r.pod, list=[], confirm_terminate=true;
-  const doing=j && !j.requesting && !j.starting?` This ends ${j.title}${j.note?` at ${j.note}`:''}. Work since its last save is lost.`:' Unsaved files are lost.';
+  const doing=j && !j.requesting && !j.starting?` This ends ${j.title}${j.note && !j.queued?` at ${j.note}`:''}. Work since its last save is lost.`:' Unsaved files are lost.';
   const target=!j && !q?.busy && state.curate.exported_count && trainableTargets().find(x=>x.key===r.key);
   if(j?.training)list.push(['Open 04 Train',()=>selectStep('train')]);
   else if(r.run)list.push(['Open run',()=>showLocalRun(r.run.id)]);
@@ -4328,9 +4341,9 @@ function render() {
   step ||= training||evaluating||demo||managed.collect?.running||managed.harvest?.running ? active||'train' : 'compute';
   show('compute',step==='compute');
   show('runs',step==='runs');
-  const liveRuns=(state.runs?.live||[]).filter(r=>r.kind!=='pod');
+  const {going:liveRuns,rail:runsRail,title:runsTitle}=runCounts(state.runs?.live||[]);
   show('runs-nav',!!state.runs);show('runs-open',!!state.runs);
-  text('runs-count',liveRuns.length?`${liveRuns.length} live`:state.runs?.total?num(state.runs.total):'');
+  text('runs-count',runsRail||(state.runs?.total?num(state.runs.total):''));
   $('runs-count').classList.toggle('good',liveRuns.length>0);
   if(step==='runs')$('runs-nav').setAttribute('aria-current','page');else $('runs-nav').removeAttribute('aria-current');
   const examRuns=(state.exam.suites||[]).reduce((n,s)=>n+s.runs,0)||state.exam.leaderboard.length;
@@ -4401,7 +4414,7 @@ function render() {
   if(step==='compute'){
     ({title,sub:status}=readGpus().head);
   } else if(step==='runs') {
-    title=liveRuns.length?`${plural(liveRuns.length,'run')} in progress`:'Runs';
+    title=runsTitle;
     status='';
   } else if (step==='harvest') {
     title=harvesting?'Finding bugs':`${h.total} verified bugs`;

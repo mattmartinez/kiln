@@ -875,7 +875,7 @@ def _read_train_state() -> dict:
         if res is not None:
             ext_items.append(res)
     # KILN's own runs are in the logs above already.
-    recorded = [r for r in runs.load_all() if r["kind"] == "train" and r["source"] != "kiln"]
+    recorded = [r for r in runs.load_all() if r["kind"] == "train" and r["source"] != "kiln" and not runs.is_queued(r)]
     ext_items += filter(None, map(_run_training, recorded[:3]))
 
     with TRAIN_METRICS_LOCK:
@@ -1016,7 +1016,8 @@ RUN_QUIET_S = 3600.0  # a run that has written nothing for this long stops holdi
 def _colab_holders(sessions: list[dict]) -> dict[str, dict]:
     """The live run on each VM, by endpoint. A run's command tells which VM it is on: by endpoint, or the way the `colab` command does.
 
-    Of several runs on one VM, the one that wrote last counts, so a hung run can't hide a working one."""
+    Of several runs on one VM, the one that wrote last counts, so a hung run can't hide a working one. A queued run counts
+    only when it is alone there."""
     live = [r for r in runs.load_all() if r["status"] == "running" and r["kind"] != "pod" and r["command"]]
     held = {}
     for s in sessions:
@@ -1026,7 +1027,7 @@ def _colab_holders(sessions: list[dict]) -> dict[str, dict]:
             ways.append(r"(?<![\w-])colab [a-z]")  # with no session named, `colab` takes the only VM
         on_it = [r for r in live if any(re.search(w, r["command"]) for w in ways)]
         if on_it:
-            held[s["endpoint"]] = max(on_it, key=runs.last_write)
+            held[s["endpoint"]] = max(on_it, key=lambda r: (not runs.is_queued(r), runs.last_write(r)))
     return held
 
 
@@ -1511,9 +1512,11 @@ def _pack_sweep(rec: dict) -> dict | None:
 
 
 def _process_started(rec: dict) -> float | None:
-    """When the recorded process started. `kiln start --pid` can attach hours after the job was launched."""
+    """When the recorded process started. `kiln start --pid` can attach hours after the job was launched.
+
+    None for a run that had to wait, because its process is older than its work."""
     proc = rec.get("process")
-    if not proc or not proc.get("started") or not hasattr(time, "CLOCK_BOOTTIME"):
+    if rec["queued"] or not proc or not proc.get("started") or not hasattr(time, "CLOCK_BOOTTIME"):
         return None
     identity = runs.process_identity(os.getpid())
     if not identity or identity["boot"] != proc.get("boot"):
@@ -1600,7 +1603,7 @@ def _run_outlook(rec: dict) -> dict:
 def _run_view(rec: dict) -> dict:
     """One run as the page lists it."""
     rows = runs.read_rows(rec) if rec["results"] else []
-    view = {k: rec[k] for k in ("id", "kind", "name", "model", "exam", "status", "started", "ended", "exit", "settings",
+    view = {k: rec[k] for k in ("id", "kind", "name", "model", "exam", "status", "queued", "started", "ended", "exit", "settings",
                                 "engine", "pod_id", "progress", "source", "parent")}
     view["score"] = runs.score(rec, rows) or rec["score"]
     view["cost_usd"] = runs.total_cost(rec, rows)
@@ -1609,6 +1612,9 @@ def _run_view(rec: dict) -> dict:
     if live:
         proc = rec["process"] or {}
         view.update(_run_outlook(rec), wrote_at=runs.last_write(rec), pid=proc.get("pid") if proc.get("started") else None)
+    if runs.is_queued(rec):
+        view.update(status="queued", counter=None, pace=None, eta_s=None)
+        return view  # it has done no work yet, so what a shared log says is about an earlier run
     if rec["log"] and (pathlib.Path(rec["log"]).name == "eval_v1_packs.log" or rec["source"] == "eval_v1_packs.py"):
         view["sweep"] = _pack_sweep(rec)
         if view["sweep"]:
@@ -1657,8 +1663,9 @@ def _read_runs_state() -> dict:
     """The live runs in full. `sig` changes when the finished ones do, so the page knows when to ask for the list again."""
     records = runs.load_all()
     known = [[r[k] for k in ("id", "status", "ended", "name", "model", "exam", "score", "cost_usd", "pod_cost_usd")] for r in records if r["status"] != "running"]
-    return {"sig": hashlib.sha256(json.dumps(known).encode()).hexdigest()[:12], "total": len(records),
-            "live": [_run_view(r) for r in records if r["status"] == "running"]}
+    live = [_run_view(r) for r in records if r["status"] == "running"]
+    live.sort(key=lambda view: view["status"] == "queued")  # what works comes first, then what waits
+    return {"sig": hashlib.sha256(json.dumps(known).encode()).hexdigest()[:12], "total": len(records), "live": live}
 
 
 def _run_detail(run_id: str) -> dict | None:

@@ -122,7 +122,7 @@ Billable endpoints require `"confirm_billing": true` in the JSON body. Terminati
 | Method and path | Query parameters | Response |
 | --- | --- | --- |
 | `GET /` and `GET /index.html` | None | Serves `index.html` with `Cache-Control: no-store`. |
-| `GET /api/state` | `force_colab=1` refreshes RunPod and Colab immediately | Full JSON snapshot of tools, local rig, RunPod state, Colab state, compute catalog, all five stages, lesson filmstrip, live runs, and managed jobs. `errors` names each part that KILN could not read. A live run also has its `counter`, the `pace` of its items, the seconds left in `eta_s`, the time of its last output in `wrote_at`, and its `pid`. Each session in `colab` has the `run_id` of the run that uses the VM. |
+| `GET /api/state` | `force_colab=1` refreshes RunPod and Colab immediately | Full JSON snapshot of tools, local rig, RunPod state, Colab state, compute catalog, all five stages, lesson filmstrip, live runs, and managed jobs. `errors` names each part that KILN could not read. A live run also has its `counter`, the `pace` of its items, the seconds left in `eta_s`, the time of its last output in `wrote_at`, and its `pid`. A run that waits for its turn has the status `queued` and comes after the others. Each session in `colab` has the `run_id` of the run that uses the VM. |
 | `GET /api/runs` | None | Every run record, newest first, with its score and progress. Here `cost_usd` includes the pod. |
 | `GET /api/runs/<id>` | None | One run record with its result rows, command, and file paths. |
 | `GET /api/exams` | None | Every exam with its tasks, and what each run did on each task. |
@@ -191,8 +191,9 @@ These are the fields of `run.json`. A field that KILN doesn't know is `null`.
 | `kind` | `exam`, `train`, `collect`, `harvest`, `pod`, or `other`. |
 | `name`, `model`, `exam` | Run name, model label, and exam name. |
 | `tasks` | Task names that an exam run covers. |
-| `status` | `running`, `done`, `failed`, `stopped`, or `lost`. A `lost` run ended without a report. |
+| `status` | `running`, `done`, `failed`, `stopped`, or `lost`. A `lost` run ended without a report. A `running` record whose note starts with `Queued:` waits for its turn, and KILN shows it as `queued`. |
 | `started`, `ended` | UTC times. |
+| `queued` | UTC time when a run that had to wait was queued. Its `started` is then the end of the wait. |
 | `exit` | Exit code. |
 | `command`, `cwd` | Command line with keys and passwords removed, and its folder. |
 | `log` | Log file. |

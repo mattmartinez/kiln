@@ -183,6 +183,36 @@ class Outlook(RunCase):
         self.assertNotIn("eta_s", server._run_view(runs.load(rec["id"])))
 
 
+class Queued(RunCase):
+    """A job that waits for its turn."""
+    WAITS = {"done": 0, "of": 34, "note": "Queued: starts when the sweep ends"}
+
+    def live(self) -> list[tuple]:
+        return [(r["name"], r["status"]) for r in server._read_state_payload()["runs"]["live"]]
+
+    def test_it_shows_as_queued_below_the_runs_at_work_until_its_note_changes(self):
+        self.live_run(name="sweep", started=runs.iso(time.time() - 7200))
+        waits = self.live_run(name="next", started=runs.iso(time.time() - 3600), progress=self.WAITS)
+        self.assertEqual(self.live(), [("sweep", "running"), ("next", "queued")])
+        subprocess.run([sys.executable, KILN, "set", waits["id"], "--note", "Running: two tries"], check=True)
+        self.assertEqual(self.live(), [("next", "running"), ("sweep", "running")])
+
+    def test_a_log_it_shares_shows_an_earlier_runs_work_and_not_its_own(self):
+        log = self.dir / "train.log"
+        log.write_text(MUSE_LOG + "[3/9] shard\n")
+        rec = self.live_run(kind="train", name="next", log=str(log), progress={"note": "Queued"})
+        view = server._run_view(rec)
+        self.assertEqual((view["status"], view["counter"], view["pace"], view["eta_s"], "training" in view), ("queued", None, None, None, False))
+        self.assertNotEqual(server._read_train_state()["status"], "running")
+
+    def test_its_finish_time_leaves_out_the_wait(self):
+        now, me = time.time(), runs.process_identity(os.getpid())
+        older = {**me, "started": me["started"] - 6 * 3600 * os.sysconf("SC_CLK_TCK")}  # it was there for the whole wait
+        rec = runs.create(name="job", process=older, queued=runs.iso(now - 6 * 3600), started=runs.iso(now - 3600), progress={"done": 6, "of": 9})
+        self.assertAlmostEqual(server._run_view(rec)["eta_s"], 1800, delta=5)
+        self.assertGreater(server._run_view({**rec, "queued": None})["eta_s"], 10000)
+
+
 class Stopping(RunCase):
     """A job stops only when its process is certainly the recorded one, and what it started goes with it."""
 
