@@ -47,6 +47,7 @@ All notable changes to KILN are listed in this file.
 ### Reliability
 
 - One bad result row no longer blanks the page. KILN names the part it can't read and keeps showing the last good data.
+- The header says **Recording** only while a recording runs. Before, it also said so for an exam that runs its tasks with `run_train.sh`, and for any command that only named that file. **Finding bugs** and the validation exam now check the same way.
 - Unit tests cover billing, idle shutdown, run records, `run.sh`, the GPU list, and the comparison math. They run in CI and need no API key.
 
 ## v0.4.0, 2026-12-20

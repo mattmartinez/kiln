@@ -2334,7 +2334,7 @@ def _read_harvest_state() -> dict:
             recent = items
         except Exception:
             pass
-    active_procs = _proc_running("swe26-train/harvest.py")
+    active_procs = _script_running("swe26-train/harvest.py")
     return {
         "total": total,
         "by_lang": by_lang,
@@ -2717,9 +2717,14 @@ def _read_collect_state() -> dict:
         }
 
     active_workers = _scan_active_workers(mtasks)
-    collectors = _proc_running(str(TRAIN_DIR / "collect.py"))
-    val_pids = {p["pid"] for p in _proc_running("run_swe26_val.py")}
-    train_sh_procs = [p for p in _proc_running("run_train.sh") if p.get("ppid") not in val_pids]
+    collectors = _script_running(str(TRAIN_DIR / "collect.py"))
+    train_sh_procs = _script_running("run_train.sh")
+    if train_sh_procs:
+        # Exams run their tasks with this script too: the validation, and any exam with a record. That is no recording.
+        live = {r["process"]["pid"]: r for r in runs.load_all() if r["status"] == "running" and r["process"]}
+        live |= {p["pid"]: {"id": "validation", "kind": "exam", "process": runs.process_identity(p["pid"])} for p in _script_running("run_swe26_val.py")}
+        exams = {r["id"] for r in live.values() if r["kind"] == "exam"}
+        train_sh_procs = [p for p in train_sh_procs if _local_gpu_process(p["pid"], live).get("run_id") not in exams]
     active_procs = collectors + train_sh_procs
     for worker in active_workers:
         if worker["model"]:
@@ -2959,8 +2964,13 @@ def _read_proc_env_var(pid: int, name: str) -> str:
     return ""
 
 
-def _parse_swe26_run_proc(proc: dict) -> tuple[int, list[str]] | None:
-    """Return (run_sh_index, argv) only for an actual swe26/run.sh process (never a bash -c wrapper)."""
+def _script_running(script: str) -> list[dict]:
+    """The processes that run this script. A search or an editor only names the file, so it doesn't count."""
+    return [p for p in _proc_running(script) if _parse_script_proc(p, script)]
+
+
+def _parse_script_proc(proc: dict, script: str) -> tuple[int, list[str]] | None:
+    """Return (script_index, argv) only for a process that runs this script (never a bash -c wrapper)."""
     pid = int(proc.get("pid") or 0)
     argv = _read_proc_cmdline(pid) if pid > 0 else []
     if not argv:
@@ -2971,9 +2981,9 @@ def _parse_swe26_run_proc(proc: dict) -> tuple[int, list[str]] | None:
     if not argv:
         return None
     base0 = os.path.basename(argv[0])
-    if argv[0] == "swe26/run.sh" or argv[0].endswith("/swe26/run.sh"):
+    if argv[0] == script or argv[0].endswith("/" + script):
         return 0, argv
-    if base0 in ("bash", "sh", "dash", "zsh") and len(argv) >= 2:
+    if (base0 in ("bash", "sh", "dash", "zsh") or base0.startswith("python")) and len(argv) >= 2:
         # Skip shell wrappers like `bash -c '... swe26/run.sh ...'`
         i = 1
         while i < len(argv) and argv[i].startswith("-"):
@@ -2981,13 +2991,13 @@ def _parse_swe26_run_proc(proc: dict) -> tuple[int, list[str]] | None:
                 if "c" in argv[i]:
                     return None
                 i += 2 if argv[i] == "-o" else 1
-            elif argv[i] == "-o":
+            elif argv[i] in ("-o", "-W", "-X"):
                 i += 2
             else:
                 if "c" in argv[i]:
                     return None
                 i += 1
-        if i < len(argv) and (argv[i] == "swe26/run.sh" or argv[i].endswith("/swe26/run.sh")):
+        if i < len(argv) and (argv[i] == script or argv[i].endswith("/" + script)):
             return i, argv
     return None
 
@@ -3091,7 +3101,7 @@ def _resolve_swe26_run_dir(model: str, run: str, active_worker: dict | None, roo
 
 def _swe26_processes() -> list[tuple[dict, int, list[str]]]:
     """Running swe26/run.sh processes as (process, index of run.sh, argv), the one to show first."""
-    found = [(p, *parsed) for p in _proc_running("swe26/run.sh") if (parsed := _parse_swe26_run_proc(p)) is not None]
+    found = [(p, *parsed) for p in _proc_running("swe26/run.sh") if (parsed := _parse_script_proc(p, "swe26/run.sh")) is not None]
     # Prefer the deepest matching child process (not a parent of another matching process), highest PID first
     parent_pids = {p.get("ppid") for p, _, _ in found}
     found.sort(key=lambda item: (item[0].get("pid") in parent_pids, -(item[0].get("pid") or 0)))
@@ -3333,7 +3343,7 @@ def _read_swe26_live_state(rows: list[dict], core_tasks: list[str]) -> dict | No
 
 def _read_validation_state() -> dict | None:
     """Read live and recorded swe26-val (18-bug held-out validation panel) exam runs."""
-    val_procs = _proc_running("run_swe26_val.py")
+    val_procs = _script_running("run_swe26_val.py")
     val_task_ids: list[str] = []
     val_meta: dict[str, dict] = {}
     if VAL_MANIFEST_PATH.exists():

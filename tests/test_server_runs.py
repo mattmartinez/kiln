@@ -238,6 +238,47 @@ class Queued(RunCase):
         self.assertGreater(server._run_view({**rec, "queued": None})["eta_s"], 10000)
 
 
+class Recording(RunCase):
+    """02 Record is at work only while its scripts run for a recording."""
+
+    def setUp(self):
+        super().setUp()
+        self.script = str(self.dir / "run_train.sh")
+        pathlib.Path(self.script).write_text("( sleep 60; true )\n")  # the real one also does part of its work in a copy of its shell
+
+    def recording(self, *command: str) -> bool:
+        """What KILN says while this command runs. The process list has the command and everything that it started."""
+        proc = self.child(*command)
+        tree = lambda: [proc.pid, *(c["pid"] for c in runs._started_by(proc.pid))]
+        self.addCleanup(lambda: [os.kill(pid, 9) for pid in tree()[1:]])
+        wait_for(lambda: any(server._read_proc_cmdline(pid)[:1] in (["sleep"], ["tail"]) for pid in tree()))
+        listed = [{"pid": pid, "ppid": 1, "etime": "00:05"} for pid in tree()]
+        with mock.patch.object(server, "_proc_running", lambda what: listed if what.endswith(("run_train.sh", "collect.py", "run_swe26_val.py")) else []):
+            return server._read_collect_state()["active"]
+
+    def python(self, name: str) -> str:
+        """A script that runs its arguments as a command."""
+        path = self.dir / name
+        path.write_text("import subprocess, sys\nsubprocess.run(sys.argv[1:])\n")
+        return str(path)
+
+    def test_only_a_process_that_runs_the_script_counts(self):
+        self.assertTrue(self.recording("bash", self.script, "teacher", "batch-1", "task"))
+        self.assertFalse(self.recording("bash", "-c", "sleep 60; grep model run_train.sh"))
+        self.assertFalse(self.recording("tail", "-f", self.script))
+        collect = self.python("collect.py")
+        with mock.patch.object(server, "TRAIN_DIR", self.dir):
+            self.assertTrue(self.recording(sys.executable, "-u", collect, "sleep", "60"))
+            self.assertFalse(self.recording("tail", "-f", collect))
+
+    def test_an_exam_that_uses_the_script_is_no_recording(self):
+        self.assertFalse(self.recording(sys.executable, self.python("run_swe26_val.py"), "bash", self.script, "student", "s1", "task"))
+        job = runs.create(kind="exam", name="hard tasks", process=runs.process_identity(os.getpid()))
+        self.assertFalse(self.recording("bash", self.script, "student", "s1", "task"))
+        runs.update(job["id"], kind="collect")
+        self.assertTrue(self.recording("bash", self.script, "teacher", "s1", "task"))
+
+
 class Stopping(RunCase):
     """A job stops only when its process is certainly the recorded one, and what it started goes with it."""
 
