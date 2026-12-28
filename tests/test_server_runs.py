@@ -41,6 +41,7 @@ class RunCase(StateCase):
 class LocalWork(RunCase):
     def test_gpu_uuid_and_ancestor_link_a_child_to_its_run(self):
         worker = self.child("sleep", "60")
+        wait_for(lambda: server._local_gpu_process(worker.pid, {})["name"] == "sleep")  # a new process keeps its parent's name for a moment
         parent = runs.create(name="local evaluation", process=runs.process_identity(os.getpid()))
         devices = {"GPU-b": {}, "GPU-a": {}}
         result = subprocess.CompletedProcess([], 0, f"GPU-a, {worker.pid}, 12000\nGPU-b, 99999999, [N/A]\nunknown, 3, 5\n")
