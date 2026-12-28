@@ -17,19 +17,19 @@ You need:
 Build the image from the repository root:
 
 ```bash
-docker build -t kiln:0.4.0 .
+docker build -t kiln:0.5.0 .
 ```
 
 Load it into k3s. On the k3s node itself:
 
 ```bash
-docker save kiln:0.4.0 | sudo k3s ctr images import -
+docker save kiln:0.5.0 | sudo k3s ctr images import -
 ```
 
 From another machine, stream it to the node over SSH:
 
 ```bash
-docker save kiln:0.4.0 | ssh <node> sudo k3s ctr images import -
+docker save kiln:0.5.0 | ssh <node> sudo k3s ctr images import -
 ```
 
 On a multi-node cluster, load the image on every node or push it to a registry the cluster can pull from and change `image` in `deploy/k3s/kiln.yaml`.

@@ -129,8 +129,8 @@ or optional LoRA pipeline tools are already configured, start KILN on
 Download the tarball or zip archive from [GitHub Releases](https://github.com/mattmartinez/kiln/releases/latest), then extract and start the server:
 
 ```bash
-tar -xzf kiln-v0.4.0.tar.gz
-cd kiln-v0.4.0
+tar -xzf kiln-v0.5.0.tar.gz
+cd kiln-v0.5.0
 python3 server.py --host 127.0.0.1 --port 3030
 ```
 

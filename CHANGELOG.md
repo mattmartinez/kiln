@@ -2,7 +2,7 @@
 
 All notable changes to KILN are listed in this file.
 
-## Unreleased
+## v0.5.0, 2026-12-28
 
 **Before you update.** Idle shutdown for RunPod now works. Until now it never deleted a pod. KILN now deletes a pod that stays idle past your limit, with its volume and every file on it. Check **Idle stop** on the RunPod row of **00 GPU compute** first.
 
