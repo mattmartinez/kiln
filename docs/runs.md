@@ -146,7 +146,7 @@ The grid has one row for each model and one cell for each task.
 
 The first line of the grid shows the share of all tries that solved each task. A task that few models solve is hard, so missing it says little about one model. Use **Time** and **Tokens** to shade the cells by what each task took.
 
-- Click a row to make it the baseline. **Swap** changes the two roles. To pick another candidate or one run of several, click the model name in the pane.
+- Click a row to make it the candidate. Click the baseline, or **Swap**, to change the two roles. To pick another baseline or one run of several, click the model name in the pane.
 - The pane next to the grid lists the tasks that the candidate lost and gained. Each has a link to its trace when one was saved. Misses show hidden test counts when the checker reported them.
 - **All run stats** in the pane shows turns, tokens, speed, and settings. **How KILN judges a gap** shows the rate behind the verdict.
 - Runs that stopped early are hidden. The line under the grid says how many there are, and **Show all** lists them.

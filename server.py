@@ -2196,7 +2196,7 @@ def _exam_tier(model: str, engine: str | None = None) -> str:
     family = model.lower().rsplit("/", 1)[-1].split("-", 1)[0]
     if family in ("claude", "gpt", "gemini", "fable", "astra", "neon"):
         return "FRONTIER"
-    hosted = engine not in (None, "basalt", "llama.cpp")
+    hosted = bool(engine) and not engine.lower().startswith(("basalt", "llama.cpp"))
     return "OPEN" if hosted or "/" in model or family in ("kimi", "deepseek") else "LOCAL"
 
 

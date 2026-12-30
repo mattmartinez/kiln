@@ -1479,7 +1479,7 @@ details.why[open]>summary{border:0}
   <p><strong>02 Record.</strong> The teacher tries to fix each bug in an offline sandbox. KILN reads the model ID from assistant messages. “Requested” means the batch named a model but the worker hasn’t reported one. API calls can cost money even without a GPU.</p>
   <p><strong>03 Pack.</strong> Group verified lessons into a dataset. Open a lesson to distinguish what the student learns from what it only reads.</p>
   <p><strong>04 Train.</strong> Provision a RunPod pod or Colab GPU from 00 GPU compute, then pick your compute target and student model. Defaults are pre-tuned; adjust passes, window size, update size, learning rate, or automatic shutdown directly in the form. Both managed and external CLI runs stream live logs inline.</p>
-  <p><strong>05 Compare.</strong> Choose an exam. The title says whether the candidate differs from its baseline or whether chance explains the gap. The grid has one row for each model and one cell for each task. Pick a row to make it the baseline. The pane next to the grid lists the tasks that changed, with their traces.</p>
+  <p><strong>05 Compare.</strong> Choose an exam. The title says whether the candidate differs from its baseline or whether chance explains the gap. The grid has one row for each model and one cell for each task. Pick a row to make it the candidate. The pane next to the grid lists the tasks that changed, with their traces.</p>
   <h3>Local hardware</h3><p id="rig"></p>
 </div></dialog>
 <dialog id="local-processes" aria-labelledby="local-title">
@@ -2927,7 +2927,7 @@ function drawGrid() {
   setHtml($('cmp-head'),`<tr><th scope="col">Model</th>${flavor?'<th scope="col">Flavor</th>':''}${ids.map((id,i)=>`<th scope="col" class="c" aria-label="${esc(taskName(id))}" data-tip="${esc([taskName(id),taskMeta(id).title].filter(Boolean).join('\n'))}">${numbers?(i+1)%every?'':i+1:words(id)}</th>`).join('')}<th scope="col" class="n">Solved</th>${narrow?'':'<th scope="col" class="n">Time</th>'}${wide?'<th scope="col" class="n">Tokens</th><th scope="col" class="n">Cost</th>':''}</tr>
     <tr class="rate"${groups.length>1?'':' hidden'}><td>${by==='result'?narrow?'All tries':'Solved, all tries':'Average'}</td>${flavor?'<td></td>':''}${ids.map(rate).join('')}<td></td>${narrow?'':'<td></td>'}${wide?'<td></td><td></td>':''}</tr>`);
   const box=$('cmp-rows'), focus=box.contains(document.activeElement)?document.activeElement.closest('tr')?.dataset.key:'';
-  const base=keep.find(g=>g===b || g===b?.group)||keep.find(g=>g!==a && g!==a?.group);
+  const picked=keep.find(g=>g===a || g===a?.group)||keep[0];
   setHtml(box,keep.map(g=>{
     const isA=g===a || g===a?.group, isB=g===b || g===b?.group, role=isA && isB?'both':isA?'candidate':isB?'baseline':'', one=isA && a!==g?a.tag:isB && b!==g?b.tag:'';
     const tag=narrow || (role && !b)?'':role?`${role}${one && role!=='both'?`, ${cutMiddle(one,14)}`:''}`:g.live?'running':!finished(g)?`${g.done.length} of ${g.total} tasks`:g.runs.length>6?`${g.runs.length} runs`:'';
@@ -2937,7 +2937,7 @@ function drawGrid() {
       const inner=!c.runs || (by!=='result' && v==null)?'·':by==='result'?`<span class="bar">${cellParts(tried,size.bar).map(([kind,share])=>`<i class="${kind}"${share<1?` style="flex:${share.toFixed(3)}"`:''}></i>`).join('')}</span>`:`<span class="bar"><i style="${shade(v/top)}"></i></span>`;
       return `<td class="c"${c.runs?` data-tip="${esc(cellTip(g,id))}"`:''}>${inner}</td>`;
     }).join('');
-    return `<tr data-key="${esc(g.key)}" class="${isA?'cand':isB?'base':''}"><td title="${esc(g.name)}">${b?`<button type="button" class="run-name" tabindex="${g===base?0:-1}" aria-pressed="${isB}" aria-label="Compare with ${esc(g.name)}">${label}</button>`:label}${tag?`<span class="tag">${esc(tag)}</span>`:''}</td>${flavor?`<td class="muted">${esc(g.flavor)}</td>`:''}${cells}<td class="n">${score(g.solved)}</td>${narrow?'':`<td class="n muted">${shortDur(g.secs||null)}</td>`}${wide?`<td class="n muted">${g.out_tokens==null?'—':compactTok(Math.round(g.out_tokens))}</td><td class="n muted" title="${esc(cost.title)}">${cost.text}</td>`:''}</tr>`;
+    return `<tr data-key="${esc(g.key)}" class="${isA?'cand':isB?'base':''}"><td title="${esc(g.name)}">${b?`<button type="button" class="run-name" tabindex="${g===picked?0:-1}" aria-pressed="${isA}" aria-label="Make ${esc(g.name)} the candidate">${label}</button>`:label}${tag?`<span class="tag">${esc(tag)}</span>`:''}</td>${flavor?`<td class="muted">${esc(g.flavor)}</td>`:''}${cells}<td class="n">${score(g.solved)}</td>${narrow?'':`<td class="n muted">${shortDur(g.secs||null)}</td>`}${wide?`<td class="n muted">${g.out_tokens==null?'—':compactTok(Math.round(g.out_tokens))}</td><td class="n muted" title="${esc(cost.title)}">${cost.text}</td>`:''}</tr>`;
   }).join('')||`<tr class="none"><td colspan="${ids.length+6}">${groups.length?'No matching runs.':'Run the external evaluation to see results.'}</td></tr>`);
   if(focus)[...box.rows].find(row=>row.dataset.key===focus)?.querySelector('button')?.focus({preventScroll:true});
   show('cmp-by',timed);
@@ -3016,8 +3016,8 @@ function drawPair() {
 }
 $('cmp-rows').onclick=e=>{
   const entry=compared.entries.get(e.target.closest('tr')?.dataset.key), {a,b}=compared;
-  if(!entry || !b || entry===a || entry===b)return;
-  choosePair(a,entry);
+  if(!entry || !b || entry===a)return;
+  choosePair(entry,entry===b?a:b);
   // On a phone the details sit above the grid.
   if($('cmp-detail').getBoundingClientRect().bottom<120)$('cmp-detail').scrollIntoView({block:'start'});
 };

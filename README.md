@@ -188,7 +188,7 @@ Select a student model and any connected RunPod pod or Colab GPU, then adjust ep
 
 ### Compare benchmark runs (`swe26`, `swe26-val`, and `SREGym`)
 
-Choose an exam in **05 Compare**. The page title says whether the candidate differs from the baseline, and how often chance alone gives a gap this big. The grid has one row for each model and one cell for each task. Click a row to make it the baseline. The pane next to the grid lists the tasks that changed, with their traces. **Copy results** makes a PNG scorecard.
+Choose an exam in **05 Compare**. The page title says whether the candidate differs from the baseline, and how often chance alone gives a gap this big. The grid has one row for each model and one cell for each task. Click a row to make it the candidate. The pane next to the grid lists the tasks that changed, with their traces. **Copy results** makes a PNG scorecard.
 
 ![KILN Step 5 Compare swe26 view with the verdict as the title, a grid of every model against all six tasks, and the task that the candidate lost](docs/preview-compare.png)
 

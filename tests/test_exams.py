@@ -71,7 +71,8 @@ class Exams(RunCase):
     def test_tiers(self):
         for model, engine, tier in (("claude-opus-5-6-high", None, "FRONTIER"), ("anthropic/claude-opus-5-6", "openrouter", "FRONTIER"),
                                     ("kimi-k3.1-pro-max", None, "OPEN"), ("glm-5.4-uncensored-high", "silk", "OPEN"), ("mistralai/mistral-5-flash", None, "OPEN"),
-                                    ("qwen4-35b-unbound13-fable52-v1", None, "LOCAL"), ("muse-glimmer-1.5-30b", "basalt", "LOCAL"), ("qwen4-35b", "llama.cpp", "LOCAL")):
+                                    ("qwen4-35b-unbound13-fable52-v1", None, "LOCAL"), ("muse-glimmer-1.5-30b", "basalt", "LOCAL"), ("qwen4-35b", "llama.cpp", "LOCAL"),
+                                    ("muse-glimmer-1.5-30b", "Basalt v0.12.0 (33497cf2d7)", "LOCAL")):
             self.assertEqual(server._exam_tier(model, engine), tier, model)
 
     def test_a_local_run_with_a_placeholder_price_stays_local(self):

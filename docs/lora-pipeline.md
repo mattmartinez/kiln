@@ -80,7 +80,7 @@ KILN also includes a runnable [`bench/sregym/`](../bench/sregym/README.md) wrapp
 
 1. Click **05 Compare** in the left rail.
 2. Follow any active `swe26`, `swe26-val`, or `SREGym` run live as tasks complete.
-3. Click a row in the grid to make it the baseline. KILN averages repeated runs of one model, and the page title says whether the gap is bigger than chance.
+3. Click a row in the grid to make it the candidate. KILN averages repeated runs of one model, and the page title says whether the gap is bigger than chance.
 4. Read the pane next to the grid to see which bugs the candidate lost and gained, with their traces.
 5. To share the scores, click **Copy results** under the grid. Review displayed model names and scores before posting the image.
 6. On **SREGym**, open **Recorded runs** and select a run to inspect per-problem diagnosis and mitigation results, TTL and TTM, token counts, profile badges (`svelte` or `full`), and ATIF-v1.7 trajectories.
