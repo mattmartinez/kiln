@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+import fnmatch
 import glob
 import hashlib
 import http.client
@@ -86,6 +87,7 @@ TRAIN_RESULTS_PATH = TRAIN_DIR / "train_results.jsonl"
 VAL_MANIFEST_PATH = TRAIN_DIR / "swe26_val_tasks.json"
 VAL_RESULTS_PATH = TRAIN_DIR / "swe26_val_results.jsonl"
 SWE26_RESULTS_PATH = SWE26_DIR / "results.jsonl"
+SWE26_FLAVORS_PATH = SWE26_DIR / "flavors.json"
 SWE26_MANIFEST_PATH = SWE26_DIR / "manifest.json"
 SREGYM_RESULTS_PATH = pathlib.Path(
     os.environ.get("SREGYM_RESULTS", str(SREGYM_DIR / "results.jsonl"))
@@ -2201,7 +2203,7 @@ def _exam_tier(model: str, engine: str | None = None) -> str:
 def _exams_sig() -> str:
     """Changes when any exam result does. It costs a few file stats, so the page can ask on every refresh."""
     records = _exam_records()
-    files = {*_swe26_results_paths(), VAL_RESULTS_PATH, VAL_MANIFEST_PATH, SWE26_MANIFEST_PATH, *(p for r in records for p in runs.result_files(r))}
+    files = {*_swe26_results_paths(), SWE26_FLAVORS_PATH, VAL_RESULTS_PATH, VAL_MANIFEST_PATH, SWE26_MANIFEST_PATH, *(p for r in records for p in runs.result_files(r))}
     seen = [[r[k] for k in ("id", "status", "exam", "name", "model", "tasks")] for r in records]
     for path in sorted(map(str, files)):
         try:
@@ -2210,6 +2212,11 @@ def _exams_sig() -> str:
         except OSError:
             pass
     return hashlib.sha256(json.dumps(seen).encode()).hexdigest()[:12]
+
+
+def _flavor(model: str, flavors: dict) -> str:
+    """The name flavors.json gives a model. Its keys are model names or patterns such as "muse-*", and the first match wins."""
+    return next((str(name) for pattern, name in flavors.items() if fnmatch.fnmatchcase(model, pattern)), "")
 
 
 _EXAMS_CACHE: dict = {"sig": None, "suites": []}
@@ -2224,6 +2231,7 @@ def _read_exams() -> dict:
     if _EXAMS_CACHE["sig"] == sig:
         return dict(_EXAMS_CACHE)
     val = _read_state(VAL_MANIFEST_PATH)
+    flavors = _read_state(SWE26_FLAVORS_PATH)
     meta = {**_load_manifest_tasks(), **(_read_state(SWE26_MANIFEST_PATH).get("tasks") or {}), **(val.get("tasks") or {})}
     # These two have a fixed task list. Any other exam covers whatever its records name.
     exams = {"swe26": (list(SWE26_CORE_TASKS), [(r, None) for r in _read_swe26_rows()]),
@@ -2262,6 +2270,7 @@ def _read_exams() -> dict:
             run["tasks"][row["task"]] = detail
         for run in found.values():
             run["tier"] = _exam_tier(run["model"], (run["engine"] or {}).get("name"))
+            run["flavor"] = _flavor(run["model"], flavors)
         if found:
             suites.append({"id": name, "tasks": [{"id": t, **{k: (meta.get(t) or {}).get(k) for k in ("repo", "pr", "lang")},
                                                   "title": (meta.get(t) or {}).get("pr_title") or (meta.get(t) or {}).get("title")} for t in tasks],

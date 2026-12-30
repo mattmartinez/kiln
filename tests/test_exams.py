@@ -1,5 +1,6 @@
 """What 05 Compare reads: every exam, every run of it, and what each run did on each task."""
 import json
+from unittest import mock
 
 from tests.support import server
 from tests.test_server_runs import RunCase
@@ -44,6 +45,15 @@ class Exams(RunCase):
         self.record("a", [{"task": CORE[0], "passed": True}], started="2026-12-02T00:00:00Z")
         (run,) = self.suites()["swe26"]["runs"]
         self.assertTrue(run["tasks"][CORE[0]]["passed"])
+
+    def test_a_model_shows_the_flavor_you_name(self):
+        self.write(*self.run_rows())
+        first = server._exams_sig()
+        path = self.dir / "flavors.json"
+        path.write_text(json.dumps({"other": "Wrong", ROW["model"][:2] + "*": "Mine", "*": "Too late"}))
+        with mock.patch.object(server, "SWE26_FLAVORS_PATH", path):
+            self.assertNotEqual(first, server._exams_sig())
+            self.assertEqual({r["flavor"] for r in self.suites()["swe26"]["runs"]}, {"Mine"})
 
     def test_the_page_can_tell_when_results_changed(self):
         self.write(*self.run_rows())

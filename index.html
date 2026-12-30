@@ -979,6 +979,13 @@ details.why[open]>summary{border:0}
     #cmp-detail{max-height:100%}
   }
 }
+.table-only body{display:block;height:auto}
+.table-only body>:not(#cmp-board,dialog,#toast){display:none}
+.table-only #cmp-board{display:flex;flex-direction:column;max-width:1330px;max-height:none;margin:0}
+.table-only #cmp-scroll{overflow:visible}
+.table-only #cmp-tools{order:1;border:0;border-top:1px solid var(--border)}
+.table-only #cmp-grid tbody tr{height:18px}
+.table-only #cmp-grid :is(tbody td,.run-name){line-height:18px}
 </style>
 </head>
 <body>
@@ -1349,7 +1356,7 @@ details.why[open]>summary{border:0}
         </div>
         <div id="cmp-scroll"><table id="cmp-grid" aria-label="Exam results, one row for each model"><colgroup id="cmp-cols"></colgroup><thead id="cmp-head"></thead><tbody id="cmp-rows"></tbody></table></div>
         <div class="cmp-keys" id="cmp-legend"></div>
-        <div class="split cmp-foot"><span><span id="run-count"></span> <button type="button" class="link" id="cmp-more" hidden></button></span><button type="button" id="share">Copy results</button></div>
+        <div class="split cmp-foot"><span><span id="run-count"></span> <button type="button" class="link" id="cmp-more" hidden></button></span><span class="row tight"><button type="button" id="cmp-only">Table only</button><button type="button" id="share">Copy results</button></span></div>
       </section>
       <section class="panel" id="cmp-detail" aria-label="The two runs compared">
         <table class="mini vs" id="cmp-vs">
@@ -1523,11 +1530,13 @@ let toastTimer;
 function toast(message) { text('toast',message); clearTimeout(toastTimer); toastTimer=setTimeout(()=>text('toast',''),4500); }
 let state, step, pending, awaitingGPU=false;
 let followId='', followPicked=false, followSteps={key:'',steps:null};
+let tableOnly=false;
 const params = () => new URLSearchParams(location.hash.slice(1));
 function updateLink() {
   const hash = new URLSearchParams({step});
   if (step==='compute' && /^(colab|runpod)/.test(gpuPick)) hash.set('provider',gpuPick.split(':')[0]);  // never the pod itself
   if (step==='exam' && examSuiteChoice) hash.set('suite',examSuiteChoice);
+  if (step==='exam' && tableOnly) hash.set('view','table');
   if (step==='runs' && runSelected) hash.set('id',runSelected);
   if (demo && (step==='train' || step==='compute')) hash.set('model',demo.kind);
   if (followPicked && followId) hash.set('follow',followId);
@@ -1585,6 +1594,7 @@ function route() {
     if (step==='collect' && !state.collect.active_workers.length) demo.workers();
   }
   setModel(modelKey(state.train.base_model));
+  setTableOnly(step==='exam' && p.get('view')==='table');
   render();
   if (p.get('trace')) openTrace(p.get('trace'),p.get('run')||'',p.get('teacher')||'',p.get('suite')||'');
   else if ($('trace').open) $('trace').close();
@@ -2827,7 +2837,7 @@ function buildCompare(suite) {
     const many=g.runs.length>1, first=g.runs[0], set=Object.entries(g.settings).map(([k,v])=>settingText(k,v)).join(', ');
     // Two setups can share a label. Then the settings or the run name tell them apart.
     const name=labels.get(g.label)>1?`${g.label} · ${many?set||'repeated':shortRunTag(first.model,first.run)||set}`:g.label;
-    Object.assign(g,examEntry(g.runs,ids),{key:many?'all:'+g.key:'run:'+runKey(first),name,tier:first.tier,live:g.runs.some(r=>r.live)});
+    Object.assign(g,examEntry(g.runs,ids),{key:many?'all:'+g.key:'run:'+runKey(first),name,tier:first.tier,flavor:first.flavor||'',live:g.runs.some(r=>r.live)});
     entries.set(g.key,g);
     if(many)g.tags=runTags(g.runs);
     if(many)for(const [i,r] of g.runs.entries()){
@@ -2893,27 +2903,28 @@ const cellTip=(e,id)=>{
 function drawGrid() {
   const {groups,ids,tries,a,b}=compared, width=$('cmp-scroll').clientWidth, query=$('run-filter').value.trim().toLowerCase(), tier=$('tier').value;
   if(!width)return;
-  const match=groups.filter(g=>(!tier || g.tier===tier) && `${g.name} ${g.runs.map(r=>`${r.model} ${r.run}`).join(' ')}`.toLowerCase().includes(query));
+  const match=groups.filter(g=>(!tier || g.tier===tier) && `${g.name} ${g.flavor} ${g.runs.map(r=>`${r.model} ${r.run}`).join(' ')}`.toLowerCase().includes(query));
   const chosen=g=>g===a || g===a?.group || g===b || g===b?.group, whole=groups.filter(finished).length, filtered=!!(query || tier);
   // Runs that stopped early have no fair place in the order, so they wait behind a button. A page without its own scroll starts with the top 20.
-  const short=!matchMedia('(min-width:1050px)').matches, keep=filtered || gridAll?match:match.filter((g,i)=>chosen(g) || g.live || ((finished(g) || !whole) && (!short || i<20)));
+  const short=!tableOnly && !matchMedia('(min-width:1050px)').matches, keep=filtered || gridAll?match:match.filter((g,i)=>chosen(g) || g.live || ((finished(g) || !whole) && (!short || i<20)));
   visibleRuns=keep;
   const timed=groups.some(g=>ids.some(id=>g.cells.get(id).secs!=null)), by=timed?gridBy:'result', known=by==='result'?[]:groups.flatMap(g=>ids.map(id=>g.cells.get(id)[by])).filter(Number.isFinite).sort((x,y)=>x-y);
   const top=gridScale[by]?.find(v=>v>=known[Math.floor(.85*known.length)])||gridScale[by]?.at(-1);  // a few extremes would leave every other cell dark
-  const size=gridSize(width,ids.length,Math.max(20,...keep.map(g=>g.name.length))), {cell,narrow,wide}=size, numbers=ids.length>8 || cell<44, every=cell<14?10:cell<18?5:1;
+  const flavored=width>=900?Math.max(0,...keep.map(g=>g.flavor.length)):0, flavor=flavored && Math.ceil(7.25*Math.max(flavored,6))+16;
+  const size=gridSize(width-flavor,ids.length,Math.max(20,...keep.map(g=>g.name.length))), {cell,narrow,wide}=size, numbers=ids.length>8 || cell<44, every=cell<14?10:cell<18?5:1;
   const spent=v=>v==null?'—':by==='secs'?shortDur(v):compactTok(Math.round(v));
   const table=$('cmp-grid');
-  table.style.width=`${size.name+cell*ids.length+(narrow?54:wide?300:122)}px`;
+  table.style.width=`${size.name+flavor+cell*ids.length+(narrow?54:wide?300:122)}px`;
   table.style.setProperty('--bar',size.bar+'px');
-  setHtml($('cmp-cols'),`<col style="width:${size.name}px">${`<col style="width:${cell}px">`.repeat(ids.length)}<col style="width:${narrow?54:58}px">${narrow?'':'<col style="width:64px">'}${wide?'<col style="width:78px"><col style="width:100px">':''}`);
+  setHtml($('cmp-cols'),`<col style="width:${size.name}px">${flavor?`<col style="width:${flavor}px">`:''}${`<col style="width:${cell}px">`.repeat(ids.length)}<col style="width:${narrow?54:58}px">${narrow?'':'<col style="width:64px">'}${wide?'<col style="width:78px"><col style="width:100px">':''}`);
   const rate=id=>{
     const t=tries.get(id), share=t.runs?t.solved/t.runs:null, tip=`${taskName(id)}\n${t.solved} of ${t.runs} tries solved it`;
     const value=by==='result'?share==null?'—':Math.round(100*share)+'%':spent(t[by]), part=by==='result'?share:t[by]/top;
     return `<td class="c" data-tip="${esc(tip)}">${cell>=30?by==='result' && share<.1?`<strong>${value}</strong>`:value:part==null?'':`<span class="column"><i style="height:${Math.round(100*Math.min(1,part))}%"></i></span>`}</td>`;
   };
   const words=id=>taskName(id).split(' ').map(w=>headWords[w]||w).join('<br>');
-  setHtml($('cmp-head'),`<tr><th scope="col">Model</th>${ids.map((id,i)=>`<th scope="col" class="c" aria-label="${esc(taskName(id))}" data-tip="${esc([taskName(id),taskMeta(id).title].filter(Boolean).join('\n'))}">${numbers?(i+1)%every?'':i+1:words(id)}</th>`).join('')}<th scope="col" class="n">Solved</th>${narrow?'':'<th scope="col" class="n">Time</th>'}${wide?'<th scope="col" class="n">Tokens</th><th scope="col" class="n">Cost</th>':''}</tr>
-    <tr class="rate"${groups.length>1?'':' hidden'}><td>${by==='result'?narrow?'All tries':'Solved, all tries':'Average'}</td>${ids.map(rate).join('')}<td></td>${narrow?'':'<td></td>'}${wide?'<td></td><td></td>':''}</tr>`);
+  setHtml($('cmp-head'),`<tr><th scope="col">Model</th>${flavor?'<th scope="col">Flavor</th>':''}${ids.map((id,i)=>`<th scope="col" class="c" aria-label="${esc(taskName(id))}" data-tip="${esc([taskName(id),taskMeta(id).title].filter(Boolean).join('\n'))}">${numbers?(i+1)%every?'':i+1:words(id)}</th>`).join('')}<th scope="col" class="n">Solved</th>${narrow?'':'<th scope="col" class="n">Time</th>'}${wide?'<th scope="col" class="n">Tokens</th><th scope="col" class="n">Cost</th>':''}</tr>
+    <tr class="rate"${groups.length>1?'':' hidden'}><td>${by==='result'?narrow?'All tries':'Solved, all tries':'Average'}</td>${flavor?'<td></td>':''}${ids.map(rate).join('')}<td></td>${narrow?'':'<td></td>'}${wide?'<td></td><td></td>':''}</tr>`);
   const box=$('cmp-rows'), focus=box.contains(document.activeElement)?document.activeElement.closest('tr')?.dataset.key:'';
   const base=keep.find(g=>g===b || g===b?.group)||keep.find(g=>g!==a && g!==a?.group);
   setHtml(box,keep.map(g=>{
@@ -2925,8 +2936,8 @@ function drawGrid() {
       const inner=!c.runs || (by!=='result' && v==null)?'·':by==='result'?`<span class="bar">${cellParts(tried,size.bar).map(([kind,share])=>`<i class="${kind}"${share<1?` style="flex:${share.toFixed(3)}"`:''}></i>`).join('')}</span>`:`<span class="bar"><i style="${shade(v/top)}"></i></span>`;
       return `<td class="c"${c.runs?` data-tip="${esc(cellTip(g,id))}"`:''}>${inner}</td>`;
     }).join('');
-    return `<tr data-key="${esc(g.key)}" class="${isA?'cand':isB?'base':''}"><td title="${esc(g.name)}">${b?`<button type="button" class="run-name" tabindex="${g===base?0:-1}" aria-pressed="${isB}" aria-label="Compare with ${esc(g.name)}">${label}</button>`:label}${tag?`<span class="tag">${esc(tag)}</span>`:''}</td>${cells}<td class="n">${score(g.solved)}</td>${narrow?'':`<td class="n muted">${shortDur(g.secs||null)}</td>`}${wide?`<td class="n muted">${g.out_tokens==null?'—':compactTok(Math.round(g.out_tokens))}</td><td class="n muted" title="${esc(cost.title)}">${cost.text}</td>`:''}</tr>`;
-  }).join('')||`<tr class="none"><td colspan="${ids.length+5}">${groups.length?'No matching runs.':'Run the external evaluation to see results.'}</td></tr>`);
+    return `<tr data-key="${esc(g.key)}" class="${isA?'cand':isB?'base':''}"><td title="${esc(g.name)}">${b?`<button type="button" class="run-name" tabindex="${g===base?0:-1}" aria-pressed="${isB}" aria-label="Compare with ${esc(g.name)}">${label}</button>`:label}${tag?`<span class="tag">${esc(tag)}</span>`:''}</td>${flavor?`<td class="muted">${esc(g.flavor)}</td>`:''}${cells}<td class="n">${score(g.solved)}</td>${narrow?'':`<td class="n muted">${shortDur(g.secs||null)}</td>`}${wide?`<td class="n muted">${g.out_tokens==null?'—':compactTok(Math.round(g.out_tokens))}</td><td class="n muted" title="${esc(cost.title)}">${cost.text}</td>`:''}</tr>`;
+  }).join('')||`<tr class="none"><td colspan="${ids.length+6}">${groups.length?'No matching runs.':'Run the external evaluation to see results.'}</td></tr>`);
   if(focus)[...box.rows].find(row=>row.dataset.key===focus)?.querySelector('button')?.focus({preventScroll:true});
   show('cmp-by',timed);
   for(const button of $('cmp-by').children)button.setAttribute('aria-pressed',button.dataset.by===by);
@@ -3018,6 +3029,15 @@ $('cmp-rows').onkeydown=e=>{
 $('cmp-by').onclick=e=>{const b=e.target.closest('[data-by]');if(b){gridBy=b.dataset.by;drawGrid();}};
 $('cmp-more').onclick=()=>{gridAll=!gridAll;drawGrid();};
 $('tier').onchange=$('run-filter').oninput=drawGrid;
+function setTableOnly(on) {
+  if(on===tableOnly)return;
+  tableOnly=on;
+  document.documentElement.classList.toggle('table-only',on);
+  if(on)document.body.prepend($('cmp-board'));
+  else $('swe26-view').prepend($('cmp-board'));
+  text('cmp-only',on?'Back to Compare':'Table only');
+}
+$('cmp-only').onclick=()=>{setTableOnly(!tableOnly);updateLink();render();drawGrid();$('cmp-only').focus();};
 $('cmp-changes').onchange=$('cmp-same-rows').onchange=e=>{
   if(!e.target.value)return;
   openTrace(...JSON.parse(e.target.value));
